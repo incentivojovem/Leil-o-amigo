@@ -1,0 +1,237 @@
+{
+  "entities": {
+    "Counter": {
+      "title": "Counter",
+      "description": "Contador sequencial atômico para geração única de matrículas.",
+      "type": "object",
+      "properties": {
+        "nextSeq": { "type": "integer" },
+        "lastUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nextSeq", "lastUid", "updatedAt"]
+    },
+    "TreasuryWallet": {
+      "title": "TreasuryWallet",
+      "description": "Carteira ADM (tesouraria) que acumula o saldo dos itens pagos e registra saídas transferidas aos participantes.",
+      "type": "object",
+      "properties": {
+        "balance": { "type": "integer" },
+        "totalReceived": { "type": "integer" },
+        "totalDistributed": { "type": "integer" },
+        "lastTransactionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["balance", "totalReceived", "totalDistributed", "lastTransactionId", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Registro opcional de permissão administrativa.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "grantedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedByUid", "createdAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Perfil público sem dados sensíveis (PII isolado) para exibição nos lances.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "matricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "registrationSeq": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "matricula", "registrationSeq", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Conta privada do usuário. status inicia como 'ativo' e pode ser alterado para 'adm' no banco para acesso administrativo.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "birthDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "matricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "registrationSeq": { "type": "integer" },
+        "balance": { "type": "integer" },
+        "role": { "type": "string", "enum": ["user", "admin", "adm"] },
+        "status": { "type": "string", "enum": ["ativo", "active", "blocked", "adm"] },
+        "lastTransactionId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "birthDate",
+        "matricula",
+        "registrationSeq",
+        "balance",
+        "role",
+        "status",
+        "lastTransactionId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuctionItem": {
+      "title": "AuctionItem",
+      "description": "Item cadastrado por um administrador para leilão entre amigos.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "imageUrl": { "type": "string", "maxLength": 600 },
+        "hasUploadedImage": { "type": "boolean" },
+        "startingPrice": { "type": "integer" },
+        "minIncrement": { "type": "integer" },
+        "currentBid": { "type": "integer" },
+        "bidCount": { "type": "integer" },
+        "currentWinnerUid": { "type": "string", "maxLength": 128 },
+        "currentWinnerName": { "type": "string", "maxLength": 80 },
+        "currentWinnerMatricula": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["archived", "active", "payment_open", "paid", "cancelled"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentReleasedByUid": { "type": "string", "maxLength": 128 },
+        "paymentTransactionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "category",
+        "imageUrl",
+        "hasUploadedImage",
+        "startingPrice",
+        "minIncrement",
+        "currentBid",
+        "bidCount",
+        "currentWinnerUid",
+        "currentWinnerName",
+        "currentWinnerMatricula",
+        "status",
+        "createdByUid",
+        "paymentReleasedByUid",
+        "paymentTransactionId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BidRecord": {
+      "title": "BidRecord",
+      "description": "Registro imutável de lance realizado em um item.",
+      "type": "object",
+      "properties": {
+        "bidNumber": { "type": "integer" },
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bidderUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bidderName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "bidderMatricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "amount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bidNumber", "itemId", "bidderUid", "bidderName", "bidderMatricula", "amount", "createdAt"]
+    },
+    "ItemImage": {
+      "title": "ItemImage",
+      "description": "Imagem comprimida enviada diretamente pelo ADM para o item.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataUrl": { "type": "string", "minLength": 30, "maxLength": 400000 },
+        "uploadedByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "dataUrl", "uploadedByUid", "createdAt"]
+    },
+    "TransactionLedger": {
+      "title": "TransactionLedger",
+      "description": "Livro-razão financeiro imutável (append-only) para bônus inicial, pagamentos (creditados na Carteira ADM) e ajustes do ADM.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["initial_bonus", "auction_payment", "admin_credit", "admin_debit", "treasury_sync"] },
+        "amount": { "type": "integer" },
+        "balanceBefore": { "type": "integer" },
+        "balanceAfter": { "type": "integer" },
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetMatricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "itemId": { "type": "string", "maxLength": 128 },
+        "itemTitle": { "type": "string", "maxLength": 120 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "type",
+        "amount",
+        "balanceBefore",
+        "balanceAfter",
+        "targetUid",
+        "targetName",
+        "targetMatricula",
+        "actorUid",
+        "actorName",
+        "itemId",
+        "itemTitle",
+        "reason",
+        "idempotencyKey",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Sequência atômica de matrículas."
+    },
+    "/treasury/{walletId}": {
+      "schema": { "$ref": "#/entities/TreasuryWallet" },
+      "description": "Carteira ADM (saldo dos itens pagos e histórico de distribuição)."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Permissões administrativas."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Dados públicos de identificação para lances (sem PII)."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Dados privados, status ('ativo', 'adm', 'blocked') e saldo."
+    },
+    "/auctionItems/{itemId}": {
+      "schema": { "$ref": "#/entities/AuctionItem" },
+      "description": "Itens cadastrados pelos administradores para leilão."
+    },
+    "/auctionItems/{itemId}/bids/{bidId}": {
+      "schema": { "$ref": "#/entities/BidRecord" },
+      "description": "Histórico imutável de lances por item."
+    },
+    "/itemImages/{itemId}": {
+      "schema": { "$ref": "#/entities/ItemImage" },
+      "description": "Fotos comprimidas carregadas pelo ADM."
+    },
+    "/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/TransactionLedger" },
+      "description": "Livro-razão financeiro imutável."
+    }
+  }
+}

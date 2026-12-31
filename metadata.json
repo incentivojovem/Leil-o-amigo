@@ -1,0 +1,6 @@
+{
+  "name": "LanceAmigo",
+  "description": "Sistema de leilão entre amigos com moedas virtuais, matrícula automática sequencial, lances em tempo real, pagamento seguro e painel administrativo completo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,11 +1,80 @@
-<div align="center">
+# LanceAmigo — Sistema de Leilão entre Amigos
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Aplicação web responsiva (mobile e desktop) para realizar leilões privados entre amigos com moedas virtuais, matrícula automática sequencial, lances em tempo real, pagamento seguro, Carteira ADM e painel administrativo completo.
 
-  <h1>Built with AI Studio</h2>
+## Principais Recursos
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+- **Cadastro direto com nome e data (sem Google)**: Na tela inicial, a opção principal permite cadastrar apenas **nome completo** e **data de nascimento**, gerando matrícula automática sequencial (`LA-AAAA-XXXX-D`), status inicial **`ativo`** e **1.000 moedas virtuais**. O login com **Google** fica logo abaixo como segunda opção.
+- **Acesso ADM direto pelo banco**: Toda conta criada inicia com `status: "ativo"`. O criador pode alterar o campo `status` de qualquer usuário para `"adm"` diretamente no Firestore Console para conceder acesso completo ao painel administrativo.
+- **Carteira ADM (tesouraria do leilão)**: Todos os pagamentos efetuados pelos vencedores dos itens são debitados do comprador e **creditados automaticamente na Carteira ADM** (`/treasury/main`). O administrador acompanha o saldo, total recebido, total repassado e pode enviar moedas aos participantes diretamente da Carteira ADM (ou emitir bônus do sistema).
+- **Transações assíncronas blindadas**:
+  - Todas as leituras (`tx.get`) ocorrem antes das escritas dentro de `runTransaction` do Firestore (sem sobrescrever saldo em concorrência).
+  - IDs determinísticos de idempotência (`pay_{itemId}` e `adm_...`) bloqueiam cobranças ou ajustes duplicados mesmo em reenvio de rede.
+  - Travas síncronas (`useRef`) impedem duplo clique rápido no celular antes do estado React atualizar.
+- **Painel administrativo completo**: Visão geral com Carteira ADM e indicadores, cadastro de itens (upload de foto comprimida, URL ou galeria integrada) com opção **Público** ou **Arquivado** (para publicar na tela Leilão depois ou excluir), liberação de pagamento, créditos/débitos com motivo obrigatório, bloqueio/desbloqueio, promoção ADM e exportação CSV.
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+## Tecnologias
 
-</div>
+- React 19 + TypeScript + Vite
+- Tailwind CSS v4
+- Firebase Authentication (Anônimo + Google) e Cloud Firestore
+- Lucide Icons
+
+## Executando localmente
+
+```bash
+npm install
+npm run dev
+```
+
+O servidor inicia em `http://localhost:3000`.
+
+## Ativar cadastro sem Google no Firebase Console
+
+1. Acesse **Authentication → Sign-in method** no seu projeto Firebase.
+2. Ative o provedor **Anônimo (Anonymous)** e salve.
+3. Mantenha o provedor **Google** ativo para a segunda opção de login.
+
+## Como promover um usuário a ADM pelo banco
+
+1. Abra o **Firestore Database** no Firebase Console.
+2. Vá até a coleção `users` e abra o documento do usuário desejado.
+3. Altere o campo `status` de `"ativo"` para `"adm"` e salve.
+4. No próximo carregamento (ou em tempo real), a aba **Admin** aparecerá para esse usuário com acesso à **Carteira ADM**, itens, usuários e transações.
+
+## Subindo para o GitHub
+
+```bash
+git init
+git add .
+git commit -m "feat: LanceAmigo auction system with Carteira ADM and modern theme"
+git branch -M main
+git remote add origin https://github.com/SEU_USUARIO/SEU_REPOSITORIO.git
+git push -u origin main
+```
+
+O arquivo `.gitignore` já protege `.env`, `.env.local`, `node_modules/`, `dist/` e logs do Firebase, e o workflow `.github/workflows/ci.yml` executa checagem de tipos (`npm run lint`) e build (`npm run build`) automaticamente a cada push.
+
+## Deploy
+
+### Firebase Hosting + Firestore Rules
+
+```bash
+npm install -g firebase-tools
+firebase login
+firebase use SEU_PROJECT_ID
+npm run build
+firebase deploy --only firestore:rules,hosting
+```
+
+### Vercel / Netlify
+
+- **Build command**: `npm run build`
+- **Output directory**: `dist`
+- Autorize o domínio publicado em **Firebase Console → Authentication → Settings → Authorized domains**.
+
+## Segurança
+
+- Dados pessoais (e-mail e data de nascimento) ficam isolados em `/users/{userId}` e legíveis apenas pelo dono e administradores.
+- O cliente não consegue alterar `status`, `role` ou `balance` arbitrariamente — apenas via transações atômicas acompanhadas de registro imutável em `/transactions/{txId}`.
+- Recomenda-se revisar o arquivo `firestore.rules` (incluindo o e-mail inicial `juniorfran777@gmail.com`) antes de compartilhar amplamente.
