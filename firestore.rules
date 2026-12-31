@@ -458,7 +458,7 @@ service cloud.firestore {
         ]) &&
         data.id == txId &&
         isValidId(data.id) &&
-        data.type in ['initial_bonus', 'auction_payment', 'admin_credit', 'admin_debit', 'treasury_sync'] &&
+        data.type in ['initial_bonus', 'auction_payment', 'debit_payment', 'admin_credit', 'admin_debit', 'treasury_sync'] &&
         data.amount is int &&
         data.amount != 0 &&
         data.amount >= -10000000 &&
@@ -494,6 +494,64 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidDebitRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id',
+          'targetUid',
+          'targetName',
+          'targetMatricula',
+          'amount',
+          'title',
+          'reason',
+          'status',
+          'createdByUid',
+          'createdByName',
+          'paymentTransactionId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id',
+          'targetUid',
+          'targetName',
+          'targetMatricula',
+          'amount',
+          'title',
+          'reason',
+          'status',
+          'createdByUid',
+          'createdByName',
+          'paymentTransactionId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.id == requestId &&
+        isValidId(data.id) &&
+        isValidId(data.targetUid) &&
+        data.targetName is string &&
+        data.targetName.size() >= 2 &&
+        data.targetName.size() <= 80 &&
+        isValidMatricula(data.targetMatricula) &&
+        data.amount is int &&
+        data.amount >= 1 &&
+        data.amount <= 10000000 &&
+        data.title is string &&
+        data.title.size() >= 2 &&
+        data.title.size() <= 80 &&
+        data.reason is string &&
+        data.reason.size() >= 3 &&
+        data.reason.size() <= 300 &&
+        data.status in ['pending', 'paid', 'cancelled'] &&
+        isValidId(data.createdByUid) &&
+        data.createdByName is string &&
+        data.createdByName.size() >= 2 &&
+        data.createdByName.size() <= 80 &&
+        data.paymentTransactionId is string &&
+        data.paymentTransactionId.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // ------------------------------------------------------------------
     // Transactional Action Helpers
     // ------------------------------------------------------------------
@@ -517,6 +575,27 @@ service cloud.firestore {
         item.currentWinnerUid == userId &&
         item.paymentTransactionId == txId &&
         item.currentBid == -tx.amount;
+    }
+
+    function isOwnerDebitPaymentUpdate(userId) {
+      let txId = incoming().lastTransactionId;
+      let tx = getAfter(/databases/$(database)/documents/transactions/$(txId)).data;
+      let req = getAfter(/databases/$(database)/documents/debitRequests/$(tx.itemId)).data;
+      return isOwner(userId) &&
+        existing().status != 'blocked' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'lastTransactionId', 'updatedAt']) &&
+        tx.type == 'debit_payment' &&
+        tx.targetUid == userId &&
+        tx.actorUid == request.auth.uid &&
+        tx.balanceBefore == existing().balance &&
+        tx.balanceAfter == incoming().balance &&
+        tx.amount == incoming().balance - existing().balance &&
+        tx.amount < 0 &&
+        txId == 'debpay_' + tx.itemId &&
+        req.status == 'paid' &&
+        req.targetUid == userId &&
+        req.paymentTransactionId == txId &&
+        req.amount == -tx.amount;
     }
 
     function isAdminBalanceAdjust(userId) {
@@ -582,6 +661,29 @@ service cloud.firestore {
         treasuryAfter.lastTransactionId == txId;
     }
 
+    function isPayDebitRequestAction(requestId) {
+      let txId = 'debpay_' + requestId;
+      let tx = getAfter(/databases/$(database)/documents/transactions/$(txId)).data;
+      let buyerAfter = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let treasuryAfter = getAfter(/databases/$(database)/documents/treasury/main).data;
+      return existing().status == 'pending' &&
+        incoming().status == 'paid' &&
+        existing().targetUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'paymentTransactionId',
+          'updatedAt'
+        ]) &&
+        incoming().paymentTransactionId == txId &&
+        tx.type == 'debit_payment' &&
+        tx.itemId == requestId &&
+        tx.targetUid == request.auth.uid &&
+        tx.actorUid == request.auth.uid &&
+        tx.amount == -existing().amount &&
+        buyerAfter.lastTransactionId == txId &&
+        treasuryAfter.lastTransactionId == txId;
+    }
+
     // ------------------------------------------------------------------
     // Collection Rules
     // ------------------------------------------------------------------
@@ -622,7 +724,7 @@ service cloud.firestore {
         (
           (
             isParticipant() &&
-            getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.type == 'auction_payment' &&
+            getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.type in ['auction_payment', 'debit_payment'] &&
             getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.actorUid == request.auth.uid &&
             incoming().balance == -getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.amount &&
             incoming().totalReceived == incoming().balance &&
@@ -642,10 +744,10 @@ service cloud.firestore {
           'updatedAt'
         ]) &&
         (
-          // Buyer paying an auction item credits the ADM treasury atomically
+          // Buyer paying an auction item or ADM debit notification credits the ADM treasury atomically
           (
             isParticipant() &&
-            getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.type == 'auction_payment' &&
+            getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.type in ['auction_payment', 'debit_payment'] &&
             getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.actorUid == request.auth.uid &&
             incoming().balance == existing().balance - getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.amount &&
             incoming().totalReceived == existing().totalReceived - getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTransactionId)).data.amount &&
@@ -817,6 +919,7 @@ service cloud.firestore {
                 incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'birthDate', 'updatedAt'])
               ) ||
               isOwnerPaymentUpdate(userId) ||
+              isOwnerDebitPaymentUpdate(userId) ||
               isAdminBalanceAdjust(userId) ||
               (
                 isAdmin() &&
@@ -1050,6 +1153,24 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastTransactionId == txId &&
             getAfter(/databases/$(database)/documents/treasury/main).data.lastTransactionId == txId
           ) ||
+          // Case 2b: Target user pays an ADM debit notification (debits user + credits ADM treasury atomically)
+          (
+            incoming().type == 'debit_payment' &&
+            incoming().itemId.size() >= 1 &&
+            txId == 'debpay_' + incoming().itemId &&
+            incoming().amount < 0 &&
+            incoming().targetUid == request.auth.uid &&
+            get(/databases/$(database)/documents/debitRequests/$(incoming().itemId)).data.status == 'pending' &&
+            get(/databases/$(database)/documents/debitRequests/$(incoming().itemId)).data.targetUid == request.auth.uid &&
+            incoming().amount == -get(/databases/$(database)/documents/debitRequests/$(incoming().itemId)).data.amount &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status != 'blocked' &&
+            incoming().balanceBefore == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance &&
+            getAfter(/databases/$(database)/documents/debitRequests/$(incoming().itemId)).data.status == 'paid' &&
+            getAfter(/databases/$(database)/documents/debitRequests/$(incoming().itemId)).data.paymentTransactionId == txId &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.balance == incoming().balanceAfter &&
+            getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.lastTransactionId == txId &&
+            getAfter(/databases/$(database)/documents/treasury/main).data.lastTransactionId == txId
+          ) ||
           // Case 3: Admin manual credit or debit (with mandatory reason and strict idempotency)
           (
             isAdmin() &&
@@ -1075,6 +1196,52 @@ service cloud.firestore {
         );
 
       allow update: if false;
+      allow delete: if false;
+    }
+
+    match /debitRequests/{requestId} {
+      allow get: if isValidId(requestId) && (
+        isAdmin() ||
+        (isParticipant() && resource.data.targetUid == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        isParticipant() &&
+        resource.data.targetUid == request.auth.uid
+      );
+
+      allow create: if isAdmin() &&
+        isValidId(requestId) &&
+        isValidDebitRequest(incoming(), requestId) &&
+        incoming().status == 'pending' &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().paymentTransactionId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isParticipant() &&
+        isValidId(requestId) &&
+        isValidDebitRequest(incoming(), requestId) &&
+        incoming().id == existing().id &&
+        incoming().targetUid == existing().targetUid &&
+        incoming().targetName == existing().targetName &&
+        incoming().targetMatricula == existing().targetMatricula &&
+        incoming().amount == existing().amount &&
+        incoming().title == existing().title &&
+        incoming().reason == existing().reason &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdByName == existing().createdByName &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        existing().status == 'pending' &&
+        (
+          isPayDebitRequestAction(requestId) ||
+          (
+            isAdmin() &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
       allow delete: if false;
     }
   }

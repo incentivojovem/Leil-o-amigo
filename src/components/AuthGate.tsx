@@ -17,6 +17,7 @@ import {
 import { applyAuthPersistence, auth, db } from '../lib/firebase';
 import { formatCoins, resolveAssetUrl, SAMPLE_GALLERY } from '../lib/format';
 import { INITIAL_USER_BONUS, type UserAccount } from '../types/auction';
+import { LoadingOverlay } from './LoadingOverlay';
 
 type AuthMode = 'login' | 'register' | 'reset';
 
@@ -322,17 +323,30 @@ export function AuthGate({
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-[#F4F6FB] flex items-center justify-center p-6">
-        <div className="w-full max-w-sm space-y-4">
-          <div className="h-7 w-36 bg-[#DCE4F2] rounded-lg animate-pulse mx-auto" />
-          <div className="h-4 w-56 bg-[#DCE4F2] rounded-lg animate-pulse mx-auto" />
-        </div>
+      <div className="min-h-screen bg-[#F4F6FB]">
+        <LoadingOverlay
+          visible={true}
+          message="Carregando sua conta..."
+          subtitle="Aguarde um instante enquanto verificamos seu acesso."
+        />
       </div>
     );
   }
 
+  const loadingMessage = googleLoading
+    ? 'Conectando com o Google...'
+    : mode === 'reset'
+    ? 'Enviando recuperação...'
+    : mode === 'register' || isCompletingGoogle
+    ? 'Criando sua conta...'
+    : 'Entrando na conta...';
+
   return (
     <div className="min-h-screen bg-[#F4F6FB] flex flex-col">
+      <LoadingOverlay
+        visible={submitting || googleLoading}
+        message={loadingMessage}
+      />
       <header className="w-full max-w-[1200px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
         <span className="font-display text-lg font-extrabold tracking-tight text-[#0F172A] whitespace-nowrap shrink-0">
           Lance<span className="text-[#2563EB]">Amigo</span>
@@ -349,10 +363,10 @@ export function AuthGate({
         )}
       </header>
 
-      <main className="flex-1 w-full max-w-[1200px] mx-auto px-5 sm:px-8 py-8 lg:py-12 flex items-center">
+      <main className="flex-1 w-full max-w-[1200px] mx-auto px-5 sm:px-8 py-6 lg:py-12 flex items-center justify-center">
         <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-          {/* Left editorial column */}
-          <div className="lg:col-span-6 flex flex-col justify-between gap-8">
+          {/* Left editorial column (desktop only to keep mobile login clean) */}
+          <div className="hidden lg:flex lg:col-span-6 flex-col justify-between gap-8">
             <div className="space-y-5">
               <p className="text-xs font-semibold tracking-wide text-[#2563EB]">
                 Leilões entre amigos
@@ -390,8 +404,8 @@ export function AuthGate({
           </div>
 
           {/* Right auth card: Entrar / Criar conta / Recuperar senha */}
-          <div className="lg:col-span-6 flex items-center">
-            <div className="w-full max-w-md lg:ml-auto bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 shadow-sm space-y-5">
+          <div className="lg:col-span-6 flex items-center justify-center lg:justify-end">
+            <div className="w-full max-w-md bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 shadow-sm space-y-5">
               {!isCompletingGoogle && mode !== 'reset' && (
                 <div className="grid grid-cols-2 gap-1 p-1 bg-[#E8EDF7] rounded-xl">
                   <button

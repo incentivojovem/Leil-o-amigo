@@ -19,6 +19,7 @@ import {
   isUserBlocked,
   type AccountLookup,
   type AuctionItem,
+  type DebitRequest,
   type LoginAlias,
   type TreasuryWallet,
   type UserAccount,
@@ -1313,4 +1314,189 @@ export async function fetchUserTransactions(
     limit(50)
   );
   return getDocs(q);
+}
+
+/**
+ * ADM creates a real-time debit notification (cobrança) for a specific user.
+ * The user sees an instant payment card on their screen and pays atomically.
+ */
+export async function createDebitRequest(params: {
+  targetUser: UserAccount;
+  amount: number;
+  title: string;
+  reason: string;
+  adminUser: UserAccount;
+}): Promise<string> {
+  const cleanAmount = assertPositiveSafeInt(params.amount, 'Valor da cobrança');
+  const cleanTitle = params.title.trim().slice(0, 80);
+  const cleanReason = params.reason.trim().slice(0, 300);
+
+  if (cleanTitle.length < 2) {
+    throw new Error('Informe um título curto para a cobrança (mín. 2 caracteres).');
+  }
+  if (cleanReason.length < 3) {
+    throw new Error('Informe o motivo ou descrição da cobrança (mín. 3 caracteres).');
+  }
+
+  const requestId = createSafeId('deb');
+  try {
+    await setDoc(doc(db, 'debitRequests', requestId), {
+      id: requestId,
+      targetUid: params.targetUser.uid,
+      targetName: params.targetUser.displayName,
+      targetMatricula: params.targetUser.matricula,
+      amount: cleanAmount,
+      title: cleanTitle,
+      reason: cleanReason,
+      status: 'pending',
+      createdByUid: params.adminUser.uid,
+      createdByName: params.adminUser.displayName,
+      paymentTransactionId: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return requestId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `debitRequests/${requestId}`);
+  }
+}
+
+export async function cancelDebitRequest(requestId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'debitRequests', requestId), {
+      status: 'cancelled',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `debitRequests/${requestId}`);
+  }
+}
+
+/**
+ * Atomic instant payment for an ADM debit notification:
+ * 1. Reads debitRequest, user, idempotency receipt, and ADM treasury BEFORE any writes.
+ * 2. Debits exact amount from fresh user balance.
+ * 3. Credits exact amount to Carteira ADM (/treasury/main).
+ * 4. Marks debitRequest as 'paid' and writes immutable ledger receipt 'debpay_{requestId}'.
+ */
+export async function payDebitRequest(params: {
+  requestId: string;
+  user: UserAccount;
+  idempotencyKey: string;
+}): Promise<void> {
+  const txId = `debpay_${params.requestId}`;
+  const cleanKey = params.idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (cleanKey.length < 8) {
+    throw new Error('Chave de segurança inválida. Tente novamente.');
+  }
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const debitRef = doc(db, 'debitRequests', params.requestId);
+      const userRef = doc(db, 'users', params.user.uid);
+      const ledgerRef = doc(db, 'transactions', txId);
+      const treasuryRef = doc(db, 'treasury', 'main');
+
+      const [debitSnap, userSnap, ledgerSnap, treasurySnap] = await Promise.all([
+        tx.get(debitRef),
+        tx.get(userRef),
+        tx.get(ledgerRef),
+        tx.get(treasuryRef),
+      ]);
+
+      if (!debitSnap.exists()) {
+        throw new Error('Notificação de débito não encontrada.');
+      }
+      if (!userSnap.exists()) {
+        throw new Error('Conta de usuário não encontrada.');
+      }
+      if (ledgerSnap.exists()) {
+        throw new Error('Esta cobrança já foi paga anteriormente.');
+      }
+
+      const debitReq = debitSnap.data() as DebitRequest;
+      const freshUser = userSnap.data() as UserAccount;
+
+      if (isUserBlocked(freshUser)) {
+        throw new Error('Sua conta está bloqueada para pagamentos.');
+      }
+      if (debitReq.status === 'paid') {
+        throw new Error('Esta cobrança já foi paga.');
+      }
+      if (debitReq.status === 'cancelled') {
+        throw new Error('Esta cobrança foi cancelada pelo administrador.');
+      }
+      if (debitReq.targetUid !== freshUser.uid) {
+        throw new Error('Apenas o usuário cobrado pode confirmar este pagamento.');
+      }
+
+      const price = assertPositiveSafeInt(debitReq.amount, 'Valor da cobrança');
+      if (freshUser.balance < price) {
+        throw new Error(
+          `Saldo insuficiente (${freshUser.balance} moedas). Você precisa de ${price} moedas.`
+        );
+      }
+
+      const balanceBefore = freshUser.balance;
+      const balanceAfter = balanceBefore - price;
+      const currentTreasury = treasurySnap.exists()
+        ? (treasurySnap.data() as TreasuryWallet)
+        : { balance: 0, totalReceived: 0, totalDistributed: 0 };
+
+      tx.update(userRef, {
+        balance: balanceAfter,
+        lastTransactionId: txId,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.update(debitRef, {
+        status: 'paid',
+        paymentTransactionId: txId,
+        updatedAt: serverTimestamp(),
+      });
+
+      const nextTreasury = {
+        balance: currentTreasury.balance + price,
+        totalReceived: currentTreasury.totalReceived + price,
+        totalDistributed: currentTreasury.totalDistributed,
+        lastTransactionId: txId,
+        updatedAt: serverTimestamp(),
+      };
+      if (treasurySnap.exists()) {
+        tx.update(treasuryRef, nextTreasury);
+      } else {
+        tx.set(treasuryRef, nextTreasury);
+      }
+
+      tx.set(ledgerRef, {
+        id: txId,
+        type: 'debit_payment',
+        amount: -price,
+        balanceBefore,
+        balanceAfter,
+        targetUid: freshUser.uid,
+        targetName: freshUser.displayName,
+        targetMatricula: freshUser.matricula,
+        actorUid: freshUser.uid,
+        actorName: freshUser.displayName,
+        itemId: debitReq.id,
+        itemTitle: debitReq.title.slice(0, 120),
+        reason: `Cobrança ADM: ${debitReq.title} — ${debitReq.reason} (creditado na Carteira ADM)`.slice(
+          0,
+          300
+        ),
+        idempotencyKey: cleanKey,
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      !err.message.includes('permission-denied') &&
+      !err.message.includes('Missing or insufficient')
+    ) {
+      throw err;
+    }
+    handleFirestoreError(err, OperationType.WRITE, `transactions/${txId}`);
+  }
 }

@@ -18,6 +18,7 @@ import {
   type UserAccount,
 } from '../types/auction';
 import { ItemImage } from './ItemImage';
+import { LoadingOverlay } from './LoadingOverlay';
 
 interface ItemDetailModalProps {
   item: AuctionItem;
@@ -107,12 +108,18 @@ export function ItemDetailModal({
   ].filter((v, i, arr) => arr.indexOf(v) === i);
 
   return (
-    <div
-      className="fixed inset-0 z-40 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="item-detail-title"
-    >
+    <>
+      <LoadingOverlay
+        visible={submitting}
+        message="Registrando lance..."
+        subtitle="Aguarde a confirmação do valor em tempo real."
+      />
+      <div
+        className="fixed inset-0 z-40 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="item-detail-title"
+      >
       <div className="w-full sm:max-w-3xl max-h-[92vh] bg-white sm:rounded-2xl rounded-t-2xl border border-[#E2E8F0] flex flex-col overflow-hidden shadow-lg">
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-[#E2E8F0] shrink-0">
           <div className="text-xs text-[#64748B] flex items-center gap-2 min-w-0">
@@ -344,6 +351,7 @@ export function ItemDetailModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

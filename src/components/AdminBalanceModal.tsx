@@ -3,6 +3,7 @@ import { ShieldCheck, X } from 'lucide-react';
 import { adminAdjustUserBalance, extractFriendlyError } from '../lib/auctionService';
 import { createSafeId, formatCoins } from '../lib/format';
 import type { TreasuryWallet, UserAccount } from '../types/auction';
+import { LoadingOverlay } from './LoadingOverlay';
 
 interface AdminBalanceModalProps {
   targetUser: UserAccount;
@@ -86,12 +87,18 @@ export function AdminBalanceModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="balance-modal-title"
-    >
+    <>
+      <LoadingOverlay
+        visible={submitting}
+        message="Registrando ajuste de saldo..."
+        subtitle="Atualizando saldo e livro-razão com proteção contra duplicidade."
+      />
+      <div
+        className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="balance-modal-title"
+      >
       <div className="w-full sm:max-w-md bg-white sm:rounded-2xl rounded-t-2xl border border-[#E2E8F0] overflow-hidden shadow-lg max-h-[92vh] flex flex-col">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0] shrink-0">
           <div className="flex items-center gap-2">
@@ -327,6 +334,7 @@ export function AdminBalanceModal({
           </div>
         </form>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

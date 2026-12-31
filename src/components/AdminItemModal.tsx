@@ -7,6 +7,7 @@ import {
 } from '../lib/auctionService';
 import { compressImageToDataUrl, resolveAssetUrl, SAMPLE_GALLERY } from '../lib/format';
 import { AUCTION_CATEGORIES, type AuctionItem } from '../types/auction';
+import { LoadingOverlay } from './LoadingOverlay';
 
 interface AdminItemModalProps {
   existingItem: AuctionItem | null;
@@ -124,12 +125,17 @@ export function AdminItemModal({
   const priceLocked = Boolean(existingItem && existingItem.bidCount > 0);
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="item-form-title"
-    >
+    <>
+      <LoadingOverlay
+        visible={submitting || compressing}
+        message={compressing ? 'Processando foto...' : 'Salvando item...'}
+      />
+      <div
+        className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="item-form-title"
+      >
       <div className="w-full sm:max-w-xl max-h-[92vh] bg-white sm:rounded-2xl rounded-t-2xl border border-[#E2E8F0] flex flex-col overflow-hidden shadow-lg">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0] shrink-0">
           <h2
@@ -411,6 +417,7 @@ export function AdminItemModal({
           </div>
         </form>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Archive,
+  BellRing,
   Download,
   Globe,
   Lock,
@@ -47,6 +48,7 @@ import {
 import { AdminBalanceModal } from './AdminBalanceModal';
 import { AdminItemModal } from './AdminItemModal';
 import { ItemImage } from './ItemImage';
+import { LoadingOverlay } from './LoadingOverlay';
 
 type AdminTab = 'overview' | 'items' | 'users' | 'transactions';
 
@@ -56,6 +58,7 @@ interface AdminPanelProps {
   users: UserAccount[];
   transactions: TransactionLedger[];
   treasury: TreasuryWallet | null;
+  onOpenDebitModal: (targetUser?: UserAccount | null) => void;
   onNotify: (msg: string, isError?: boolean) => void;
 }
 
@@ -65,6 +68,7 @@ export function AdminPanel({
   users,
   transactions,
   treasury,
+  onOpenDebitModal,
   onNotify,
 }: AdminPanelProps) {
   const [tab, setTab] = useState<AdminTab>('overview');
@@ -86,8 +90,12 @@ export function AdminPanel({
   const stats = useMemo(() => {
     const coinsInCirculation = users.reduce((sum, u) => sum + u.balance, 0);
     const activeItems = items.filter((i) => i.status === 'active').length;
-    const archivedItems = items.filter((i) => i.status === 'archived').length;
-    const publicItems = items.filter((i) => i.status !== 'archived').length;
+    const archivedItems = items.filter(
+      (i) => i.status === 'archived' || i.status === 'paid'
+    ).length;
+    const publicItems = items.filter(
+      (i) => i.status !== 'archived' && i.status !== 'paid'
+    ).length;
     const awaitingPayment = items.filter((i) => i.status === 'payment_open').length;
     const totalCollected = items
       .filter((i) => i.status === 'paid')
@@ -105,10 +113,10 @@ export function AdminPanel({
 
   const filteredItems = useMemo(() => {
     if (itemFilter === 'archived') {
-      return items.filter((i) => i.status === 'archived');
+      return items.filter((i) => i.status === 'archived' || i.status === 'paid');
     }
     if (itemFilter === 'public') {
-      return items.filter((i) => i.status !== 'archived');
+      return items.filter((i) => i.status !== 'archived' && i.status !== 'paid');
     }
     return items;
   }, [items, itemFilter]);
@@ -273,8 +281,16 @@ export function AdminPanel({
     }
   };
 
+  const adminBusy = Boolean(busyId) || seeding || syncingTreasury;
+  const adminBusyMessage = seeding
+    ? 'Carregando itens de exemplo...'
+    : syncingTreasury
+    ? 'Sincronizando Carteira ADM...'
+    : 'Atualizando registro...';
+
   return (
     <div className="space-y-6">
+      <LoadingOverlay visible={adminBusy} message={adminBusyMessage} />
       {/* Header + Action */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -286,17 +302,27 @@ export function AdminPanel({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setEditingItem(null);
-            setItemModalOpen(true);
-          }}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Novo item
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenDebitModal(null)}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-[#2563EB] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <BellRing className="w-4 h-4" />
+            Notificar débito
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingItem(null);
+              setItemModalOpen(true);
+            }}
+            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Novo item
+          </button>
+        </div>
       </div>
 
       {/* Sub-navigation tabs */}
@@ -539,7 +565,7 @@ export function AdminPanel({
                 </p>
                 <p className="text-xs text-[#64748B]">
                   {itemFilter === 'archived'
-                    ? 'Ao criar um novo item, escolha "Arquivado" para deixá-lo guardado aqui antes de publicar.'
+                    ? 'Itens salvos como arquivados ou já pagos ficam guardados aqui fora da tela Leilão.'
                     : 'Publique um item arquivado ou cadastre um novo item público.'}
                 </p>
               </div>
@@ -590,6 +616,8 @@ export function AdminPanel({
                           <p className="text-xs font-mono text-[#0F172A] tabular-nums mt-1">
                             {isArchived
                               ? `Inicial: ${formatCoins(item.startingPrice)} moedas · Visível apenas no Admin`
+                              : item.status === 'paid'
+                              ? `Pago: ${formatCoins(item.currentBid)} moedas · Vencedor: ${item.currentWinnerName} (${item.currentWinnerMatricula}) · Arquivado automaticamente`
                               : item.bidCount === 0
                               ? `Inicial: ${formatCoins(item.startingPrice)} moedas · Sem lances`
                               : `Lance: ${formatCoins(item.currentBid)} moedas (${item.bidCount} lances) · Líder: ${item.currentWinnerName} (${item.currentWinnerMatricula})`}
@@ -806,6 +834,15 @@ export function AdminPanel({
                             >
                               Debitar
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenDebitModal(u)}
+                              title="Enviar notificação de débito para pagamento instantâneo"
+                              className="inline-flex items-center gap-1 min-h-[34px] px-2.5 text-xs font-semibold text-[#2563EB] border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-lg cursor-pointer whitespace-nowrap"
+                            >
+                              <BellRing className="w-3 h-3" />
+                              Cobrar
+                            </button>
                             {!isOwnerAdmin && (
                               <>
                                 <button
@@ -889,6 +926,7 @@ export function AdminPanel({
                 <option value="all">Todos os tipos</option>
                 <option value="initial_bonus">Bônus de cadastro</option>
                 <option value="auction_payment">Pagamentos (Carteira ADM)</option>
+                <option value="debit_payment">Cobranças ADM pagas</option>
                 <option value="admin_credit">Créditos ADM</option>
                 <option value="admin_debit">Débitos ADM</option>
                 <option value="treasury_sync">Conciliação Carteira ADM</option>

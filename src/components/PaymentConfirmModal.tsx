@@ -3,6 +3,7 @@ import { ShieldCheck, X } from 'lucide-react';
 import { extractFriendlyError, payAuctionItem } from '../lib/auctionService';
 import { createSafeId, formatCoins } from '../lib/format';
 import type { AuctionItem, UserAccount } from '../types/auction';
+import { LoadingOverlay } from './LoadingOverlay';
 
 interface PaymentConfirmModalProps {
   item: AuctionItem;
@@ -48,12 +49,18 @@ export function PaymentConfirmModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="payment-modal-title"
-    >
+    <>
+      <LoadingOverlay
+        visible={submitting}
+        message="Processando pagamento..."
+        subtitle="Debitando seu saldo, creditando a Carteira ADM e arquivando o item."
+      />
+      <div
+        className="fixed inset-0 z-50 bg-[#0F172A]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="payment-modal-title"
+      >
       <div className="w-full sm:max-w-md bg-white sm:rounded-2xl rounded-t-2xl border border-[#E2E8F0] overflow-hidden shadow-lg">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E2E8F0]">
           <div className="flex items-center gap-2">
@@ -140,7 +147,7 @@ export function PaymentConfirmModal({
                 <strong className="font-mono tabular-nums">
                   {formatCoins(price)}
                 </strong>{' '}
-                moedas (debitado do meu saldo e creditado na Carteira ADM).
+                moedas (creditado na Carteira ADM). Ao concluir, este item será arquivado automaticamente.
               </span>
             </label>
           )}
@@ -174,6 +181,7 @@ export function PaymentConfirmModal({
           </div>
         </div>
       </div>
-    </div>
+      </div>
+    </>
   );
 }

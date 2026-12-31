@@ -15,11 +15,14 @@ import {
   where,
 } from 'firebase/firestore';
 import { Gavel, Search, Shield, Wallet } from 'lucide-react';
+import { AdminDebitRequestModal } from './components/AdminDebitRequestModal';
 import { AdminPanel } from './components/AdminPanel';
 import { AuthGate } from './components/AuthGate';
+import { DebitPaymentCardModal } from './components/DebitPaymentCardModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ItemDetailModal } from './components/ItemDetailModal';
 import { ItemImage } from './components/ItemImage';
+import { LoadingOverlay } from './components/LoadingOverlay';
 import { PaymentConfirmModal } from './components/PaymentConfirmModal';
 import { WalletView } from './components/WalletView';
 import { ensureOwnAccountLookup } from './lib/auctionService';
@@ -37,6 +40,7 @@ import {
   isUserAdmin,
   ITEM_STATUS_LABELS,
   type AuctionItem,
+  type DebitRequest,
   type ItemStatus,
   type TransactionLedger,
   type TreasuryWallet,
@@ -58,14 +62,21 @@ function AuctionApp() {
   const [items, setItems] = useState<AuctionItem[]>([]);
   const [itemsLoading, setItemsLoading] = useState(true);
   const [myTransactions, setMyTransactions] = useState<TransactionLedger[]>([]);
+  const [myDebitRequests, setMyDebitRequests] = useState<DebitRequest[]>([]);
   const [adminUsers, setAdminUsers] = useState<UserAccount[]>([]);
   const [adminTransactions, setAdminTransactions] = useState<TransactionLedger[]>([]);
+  const [adminDebitRequests, setAdminDebitRequests] = useState<DebitRequest[]>([]);
   const [treasury, setTreasury] = useState<TreasuryWallet | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<'all' | ItemStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [paymentItem, setPaymentItem] = useState<AuctionItem | null>(null);
+  const [debitModalOpen, setDebitModalOpen] = useState(false);
+  const [debitModalTarget, setDebitModalTarget] = useState<UserAccount | null>(null);
+  const [manualDebitRequest, setManualDebitRequest] = useState<DebitRequest | null>(null);
+  const [dismissedDebitIds, setDismissedDebitIds] = useState<string[]>([]);
+  const [signingOut, setSigningOut] = useState(false);
   const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
 
   const notify = (text: string, isError = false) => {
@@ -89,9 +100,14 @@ function AuctionApp() {
         setIsAdminFlag(false);
         setItems([]);
         setMyTransactions([]);
+        setMyDebitRequests([]);
         setAdminUsers([]);
         setAdminTransactions([]);
+        setAdminDebitRequests([]);
         setTreasury(null);
+        setDismissedDebitIds([]);
+        setManualDebitRequest(null);
+        setDebitModalOpen(false);
         setView('auction');
       } else {
         setProfileLoading(true);
@@ -226,7 +242,33 @@ function AuctionApp() {
     return unsub;
   }, [authReady, uid, userAccount?.uid]);
 
-  // 5. Admin-only listeners (Users, full ledger, and Carteira ADM treasury wallet)
+  // 4b. Personal real-time ADM debit notifications listener
+  useEffect(() => {
+    if (!authReady || !uid || !userAccount) return;
+
+    const q = query(
+      collection(db, 'debitRequests'),
+      where('targetUid', '==', uid),
+      limit(30)
+    );
+
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as DebitRequest);
+        list.sort((a, b) => {
+          const ta = a.createdAt?.toMillis() ?? 0;
+          const tb = b.createdAt?.toMillis() ?? 0;
+          return tb - ta;
+        });
+        setMyDebitRequests(list);
+      },
+      () => setMyDebitRequests([])
+    );
+    return unsub;
+  }, [authReady, uid, userAccount?.uid]);
+
+  // 5. Admin-only listeners (Users, full ledger, debit notifications, and Carteira ADM treasury wallet)
   useEffect(() => {
     if (!authReady || !uid || !userAccount || !effectiveIsAdmin) return;
 
@@ -254,6 +296,20 @@ function AuctionApp() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'transactions')
     );
 
+    const unsubAdminDebits = onSnapshot(
+      query(collection(db, 'debitRequests'), limit(60)),
+      (snap) => {
+        const list = snap.docs.map((d) => d.data() as DebitRequest);
+        list.sort((a, b) => {
+          const ta = a.createdAt?.toMillis() ?? 0;
+          const tb = b.createdAt?.toMillis() ?? 0;
+          return tb - ta;
+        });
+        setAdminDebitRequests(list);
+      },
+      () => setAdminDebitRequests([])
+    );
+
     const unsubTreasury = onSnapshot(
       doc(db, 'treasury', 'main'),
       (snap) => {
@@ -265,6 +321,7 @@ function AuctionApp() {
     return () => {
       unsubUsers();
       unsubAllTx();
+      unsubAdminDebits();
       unsubTreasury();
     };
   }, [authReady, uid, userAccount?.uid, effectiveIsAdmin]);
@@ -283,7 +340,18 @@ function AuctionApp() {
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut(auth);
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const openDebitModal = (target?: UserAccount | null) => {
+    setDebitModalTarget(target ?? null);
+    setDebitModalOpen(true);
   };
 
   const selectedItem = useMemo(
@@ -291,18 +359,36 @@ function AuctionApp() {
     [items, selectedItemId]
   );
 
+  const myPendingDebitRequests = useMemo(
+    () => myDebitRequests.filter((r) => r.status === 'pending'),
+    [myDebitRequests]
+  );
+
+  // Instant popup for any newly received pending debit notification not yet snoozed
+  const autoPopupDebitRequest = useMemo(
+    () =>
+      myPendingDebitRequests.find((r) => !dismissedDebitIds.includes(r.id)) ??
+      null,
+    [myPendingDebitRequests, dismissedDebitIds]
+  );
+
+  const activeDebitPaymentCard = manualDebitRequest
+    ? myPendingDebitRequests.find((r) => r.id === manualDebitRequest.id) ?? null
+    : autoPopupDebitRequest;
+
   const myPendingPaymentsCount = useMemo(
     () =>
       items.filter(
         (i) => i.status === 'payment_open' && i.currentWinnerUid === userAccount?.uid
-      ).length,
-    [items, userAccount?.uid]
+      ).length + myPendingDebitRequests.length,
+    [items, userAccount?.uid, myPendingDebitRequests.length]
   );
 
   const visibleItems = useMemo(() => {
     const term = searchQuery.trim().toLowerCase();
     return items.filter((item) => {
-      if (item.status === 'archived') return false;
+      // Paid items are automatically archived and removed from the Leilão feed
+      if (item.status === 'archived' || item.status === 'paid') return false;
       if (!effectiveIsAdmin && item.status === 'cancelled') return false;
       if (statusFilter !== 'all' && item.status !== statusFilter) return false;
       if (!term) return true;
@@ -316,11 +402,12 @@ function AuctionApp() {
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#F4F6FB] flex items-center justify-center p-6">
-        <div className="w-full max-w-xs space-y-3">
-          <div className="h-6 w-32 bg-[#DCE4F2] rounded-lg animate-pulse mx-auto" />
-          <div className="h-4 w-48 bg-[#DCE4F2] rounded-lg animate-pulse mx-auto" />
-        </div>
+      <div className="min-h-screen bg-[#F4F6FB]">
+        <LoadingOverlay
+          visible={true}
+          message="Carregando LanceAmigo..."
+          subtitle="Sincronizando sua sessão e o catálogo em tempo real."
+        />
       </div>
     );
   }
@@ -345,6 +432,7 @@ function AuctionApp() {
 
   return (
     <div className="min-h-screen bg-[#F4F6FB] flex flex-col pb-16 md:pb-0">
+      <LoadingOverlay visible={signingOut} message="Saindo da conta..." />
       {/* Clean 3-zone top bar */}
       <header className="sticky top-0 z-30 bg-[#F4F6FB]/95 backdrop-blur-xs border-b border-[#E2E8F0]">
         <div className="w-full max-w-[1200px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-8">
@@ -460,7 +548,6 @@ function AuctionApp() {
                       ['all', 'Todos'],
                       ['active', 'Abertos'],
                       ['payment_open', 'Pagamento'],
-                      ['paid', 'Pagos'],
                     ] as ['all' | ItemStatus, string][]
                   ).map(([val, label]) => (
                     <button
@@ -480,13 +567,35 @@ function AuctionApp() {
               </div>
             </section>
 
-            {myPendingPaymentsCount > 0 && (
+            {myPendingDebitRequests.length > 0 && (
+              <div className="bg-[#EFF6FF] border border-[#BFDBFE] rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <p className="text-sm text-[#1E3A8A]">
+                  Você recebeu{' '}
+                  <strong className="font-semibold">
+                    {myPendingDebitRequests.length}{' '}
+                    {myPendingDebitRequests.length === 1
+                      ? 'cobrança do ADM'
+                      : 'cobranças do ADM'}
+                  </strong>{' '}
+                  aguardando confirmação.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setManualDebitRequest(myPendingDebitRequests[0])}
+                  className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-[#059669] hover:bg-[#047857] rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Abrir card de pagamento
+                </button>
+              </div>
+            )}
+
+            {myPendingPaymentsCount > myPendingDebitRequests.length && (
               <div className="bg-[#FFFBEB] border border-[#FDE68A] rounded-2xl px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <p className="text-sm text-[#92400E]">
                   Você tem{' '}
                   <strong className="font-semibold">
-                    {myPendingPaymentsCount}{' '}
-                    {myPendingPaymentsCount === 1
+                    {myPendingPaymentsCount - myPendingDebitRequests.length}{' '}
+                    {myPendingPaymentsCount - myPendingDebitRequests.length === 1
                       ? 'item liberado para pagamento'
                       : 'itens liberados para pagamento'}
                   </strong>
@@ -638,14 +747,20 @@ function AuctionApp() {
         {view === 'wallet' && (
           <WalletView
             user={userAccount}
+            isAdmin={effectiveIsAdmin}
             isAnonymous={firebaseUser.isAnonymous}
             authMethod={authMethod}
             authEmail={firebaseUser.email || ''}
             items={items}
             transactions={myTransactions}
+            treasury={treasury}
+            myDebitRequests={myDebitRequests}
+            adminDebitRequests={adminDebitRequests}
             onOpenPayment={(item) => setPaymentItem(item)}
+            onOpenDebitPayment={(req) => setManualDebitRequest(req)}
+            onOpenDebitModal={openDebitModal}
             onSignOut={handleSignOut}
-            onProfileSaved={(msg) => notify(msg)}
+            onProfileSaved={(msg, isError) => notify(msg, isError)}
           />
         )}
 
@@ -656,6 +771,7 @@ function AuctionApp() {
             users={adminUsers}
             transactions={adminTransactions}
             treasury={treasury}
+            onOpenDebitModal={openDebitModal}
             onNotify={notify}
           />
         )}
@@ -726,8 +842,47 @@ function AuctionApp() {
             const title = paymentItem.title;
             setPaymentItem(null);
             notify(
-              `Pagamento de "${title}" concluído! O valor foi creditado na Carteira ADM.`
+              `Pagamento de "${title}" concluído! O item foi arquivado e o valor creditado na Carteira ADM.`
             );
+          }}
+        />
+      )}
+
+      {/* ADM Create Debit Notification Modal */}
+      {debitModalOpen && effectiveIsAdmin && (
+        <AdminDebitRequestModal
+          users={adminUsers}
+          initialTargetUser={debitModalTarget}
+          adminUser={userAccount}
+          onClose={() => {
+            setDebitModalOpen(false);
+            setDebitModalTarget(null);
+          }}
+          onSuccess={(msg) => {
+            setDebitModalOpen(false);
+            setDebitModalTarget(null);
+            notify(msg);
+          }}
+        />
+      )}
+
+      {/* Instant Real-Time Debit Payment Card Modal for Target User */}
+      {activeDebitPaymentCard && !paymentItem && (
+        <DebitPaymentCardModal
+          request={activeDebitPaymentCard}
+          user={userAccount}
+          onLater={() => {
+            const id = activeDebitPaymentCard.id;
+            setManualDebitRequest(null);
+            setDismissedDebitIds((prev) =>
+              prev.includes(id) ? prev : [...prev, id]
+            );
+          }}
+          onSuccess={(msg) => {
+            const id = activeDebitPaymentCard.id;
+            setManualDebitRequest(null);
+            setDismissedDebitIds((prev) => prev.filter((x) => x !== id));
+            notify(msg);
           }}
         />
       )}

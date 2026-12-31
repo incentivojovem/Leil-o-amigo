@@ -5,9 +5,10 @@ import {
   linkWithPopup,
   sendPasswordResetEmail,
 } from 'firebase/auth';
-import { KeyRound, LogOut, ShieldCheck } from 'lucide-react';
+import { BellRing, KeyRound, LogOut, Plus, ShieldCheck, Wallet as WalletIcon } from 'lucide-react';
 import {
   bindEmailToUserAccount,
+  cancelDebitRequest,
   extractFriendlyError,
   updateOwnProfile,
   upgradeLookupToGoogle,
@@ -19,31 +20,46 @@ import {
   isUserBlocked,
   TRANSACTION_TYPE_LABELS,
   type AuctionItem,
+  type DebitRequest,
   type TransactionLedger,
+  type TreasuryWallet,
   type UserAccount,
 } from '../types/auction';
 import { ItemImage } from './ItemImage';
+import { LoadingOverlay } from './LoadingOverlay';
 
 interface WalletViewProps {
   user: UserAccount;
+  isAdmin: boolean;
   isAnonymous: boolean;
   authMethod: 'direct' | 'password' | 'google';
   authEmail: string;
   items: AuctionItem[];
   transactions: TransactionLedger[];
+  treasury: TreasuryWallet | null;
+  myDebitRequests: DebitRequest[];
+  adminDebitRequests: DebitRequest[];
   onOpenPayment: (item: AuctionItem) => void;
+  onOpenDebitPayment: (req: DebitRequest) => void;
+  onOpenDebitModal: (targetUser?: UserAccount | null) => void;
   onSignOut: () => Promise<void>;
-  onProfileSaved: (msg: string) => void;
+  onProfileSaved: (msg: string, isError?: boolean) => void;
 }
 
 export function WalletView({
   user,
+  isAdmin,
   isAnonymous,
   authMethod,
   authEmail,
   items,
   transactions,
+  treasury,
+  myDebitRequests,
+  adminDebitRequests,
   onOpenPayment,
+  onOpenDebitPayment,
+  onOpenDebitModal,
   onSignOut,
   onProfileSaved,
 }: WalletViewProps) {
@@ -57,6 +73,7 @@ export function WalletView({
   const [linkPassword, setLinkPassword] = useState('');
   const [linkingPassword, setLinkingPassword] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
+  const [cancellingDebitId, setCancellingDebitId] = useState<string | null>(null);
   const [linkedEmail, setLinkedEmail] = useState('');
   const [linkedMethod, setLinkedMethod] = useState<'password' | 'google' | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
@@ -69,9 +86,28 @@ export function WalletView({
   const pendingPayments = items.filter(
     (it) => it.status === 'payment_open' && it.currentWinnerUid === user.uid
   );
+  const pendingDebitRequests = myDebitRequests.filter(
+    (r) => r.status === 'pending'
+  );
   const wonPaid = items.filter(
     (it) => it.status === 'paid' && it.currentWinnerUid === user.uid
   );
+
+  const handleCancelDebit = async (requestId: string) => {
+    if (cancellingDebitId) return;
+    setCancellingDebitId(requestId);
+    try {
+      await cancelDebitRequest(requestId);
+      onProfileSaved('Notificação de débito cancelada.');
+    } catch (err) {
+      onProfileSaved(
+        extractFriendlyError(err, 'Não foi possível cancelar a notificação.'),
+        true
+      );
+    } finally {
+      setCancellingDebitId(null);
+    }
+  };
 
   const handleSaveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -203,9 +239,27 @@ export function WalletView({
   };
 
   const blocked = isUserBlocked(user);
+  const isBusy =
+    saving ||
+    linkingPassword ||
+    linkingGoogle ||
+    sendingReset ||
+    Boolean(cancellingDebitId);
+  const busyLabel = saving
+    ? 'Salvando perfil...'
+    : linkingPassword
+    ? 'Vinculando e-mail e senha...'
+    : linkingGoogle
+    ? 'Conectando conta Google...'
+    : sendingReset
+    ? 'Enviando e-mail de senha...'
+    : cancellingDebitId
+    ? 'Cancelando cobrança...'
+    : 'Carregando...';
 
   return (
     <div className="space-y-8">
+      <LoadingOverlay visible={isBusy} message={busyLabel} />
       {/* Top Wallet Summary */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 bg-white border border-[#E2E8F0] rounded-2xl p-6 flex flex-col justify-between gap-6">
@@ -243,7 +297,7 @@ export function WalletView({
             <div className="col-span-2 sm:col-span-1">
               <p className="text-xs text-[#64748B]">Pagamentos pendentes</p>
               <p className="font-mono font-semibold text-[#0F172A] tabular-nums mt-0.5">
-                {pendingPayments.length}
+                {pendingPayments.length + pendingDebitRequests.length}
               </p>
             </div>
           </div>
@@ -482,6 +536,133 @@ export function WalletView({
           )}
         </div>
       </section>
+
+      {/* ADM Carteira: Send debit notifications */}
+      {isAdmin && (
+        <section className="bg-white border border-[#BFDBFE] rounded-2xl p-5 sm:p-6 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#2563EB]">
+                <WalletIcon className="w-4 h-4" />
+                Carteira ADM · Cobrança instantânea
+              </div>
+              <p className="font-mono text-2xl font-bold text-[#0F172A] tabular-nums">
+                {formatCoins(treasury?.balance ?? 0)}{' '}
+                <span className="text-sm font-sans font-normal text-[#64748B]">
+                  moedas acumuladas
+                </span>
+              </p>
+              <p className="text-xs text-[#475569] leading-relaxed">
+                Envie uma notificação de débito para qualquer usuário pagar instantaneamente pelo card que surge na tela dele.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => onOpenDebitModal(null)}
+              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Notificar débito
+            </button>
+          </div>
+
+          {adminDebitRequests.length > 0 && (
+            <div className="pt-4 border-t border-[#E2E8F0] space-y-2.5">
+              <p className="text-xs font-semibold text-[#64748B]">
+                Cobranças enviadas recentemente
+              </p>
+              <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-xl overflow-hidden">
+                {adminDebitRequests.slice(0, 6).map((req) => (
+                  <div
+                    key={req.id}
+                    className="p-3.5 bg-[#F8FAFC] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[#0F172A] truncate">
+                        {req.title}{' '}
+                        <span className="font-mono text-xs text-[#2563EB] tabular-nums">
+                          · {formatCoins(req.amount)} moedas
+                        </span>
+                      </p>
+                      <p className="text-xs text-[#64748B] truncate">
+                        Para {req.targetName} ({req.targetMatricula}) · {req.reason}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className={`text-xs font-semibold whitespace-nowrap ${
+                          req.status === 'paid'
+                            ? 'text-[#059669]'
+                            : req.status === 'cancelled'
+                            ? 'text-[#64748B]'
+                            : 'text-[#D97706]'
+                        }`}
+                      >
+                        {req.status === 'paid'
+                          ? 'Pago'
+                          : req.status === 'cancelled'
+                          ? 'Cancelada'
+                          : 'Aguardando pagamento'}
+                      </span>
+                      {req.status === 'pending' && (
+                        <button
+                          type="button"
+                          disabled={cancellingDebitId === req.id}
+                          onClick={() => void handleCancelDebit(req.id)}
+                          className="min-h-[32px] px-2.5 text-xs font-medium text-[#E11D48] border border-[#FECDD3] bg-white hover:bg-[#FFF1F2] rounded-lg cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* User pending ADM debit notifications */}
+      {pendingDebitRequests.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center gap-2">
+            <BellRing className="w-5 h-5 text-[#2563EB]" />
+            <h2 className="font-display text-lg font-bold text-[#0F172A]">
+              Cobranças do ADM aguardando pagamento
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {pendingDebitRequests.map((req) => (
+              <div
+                key={req.id}
+                className="bg-white border-2 border-[#BFDBFE] rounded-2xl p-5 flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-1">
+                  <p className="font-bold text-[#0F172A]">{req.title}</p>
+                  <p className="text-sm text-[#475569] leading-relaxed">{req.reason}</p>
+                  <p className="text-xs text-[#64748B] font-mono tabular-nums">
+                    Enviado por {req.createdByName}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-[#E2E8F0]">
+                  <span className="font-mono text-lg font-bold text-[#E11D48] tabular-nums">
+                    {formatCoins(req.amount)} moedas
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDebitPayment(req)}
+                    className="min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[#059669] hover:bg-[#047857] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Pagar agora
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Pending Payments */}
       {pendingPayments.length > 0 && (

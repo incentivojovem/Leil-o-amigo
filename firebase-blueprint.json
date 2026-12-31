@@ -191,7 +191,7 @@
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["initial_bonus", "auction_payment", "admin_credit", "admin_debit", "treasury_sync"] },
+        "type": { "type": "string", "enum": ["initial_bonus", "auction_payment", "debit_payment", "admin_credit", "admin_debit", "treasury_sync"] },
         "amount": { "type": "integer" },
         "balanceBefore": { "type": "integer" },
         "balanceAfter": { "type": "integer" },
@@ -222,6 +222,41 @@
         "reason",
         "idempotencyKey",
         "createdAt"
+      ]
+    },
+    "DebitRequest": {
+      "title": "DebitRequest",
+      "description": "Notificação de débito (cobrança) criada pelo ADM para um participante pagar instantaneamente pelo card na tela.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetMatricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "amount": { "type": "integer" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "paid", "cancelled"] },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "paymentTransactionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "targetUid",
+        "targetName",
+        "targetMatricula",
+        "amount",
+        "title",
+        "reason",
+        "status",
+        "createdByUid",
+        "createdByName",
+        "paymentTransactionId",
+        "createdAt",
+        "updatedAt"
       ]
     }
   },
@@ -269,6 +304,10 @@
     "/transactions/{txId}": {
       "schema": { "$ref": "#/entities/TransactionLedger" },
       "description": "Livro-razão financeiro imutável."
+    },
+    "/debitRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/DebitRequest" },
+      "description": "Notificações de débito criadas pelo ADM para pagamento instantâneo."
     }
   }
 }

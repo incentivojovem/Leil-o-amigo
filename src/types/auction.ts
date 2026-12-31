@@ -6,9 +6,28 @@ export type ItemStatus = 'archived' | 'active' | 'payment_open' | 'paid' | 'canc
 export type TransactionType =
   | 'initial_bonus'
   | 'auction_payment'
+  | 'debit_payment'
   | 'admin_credit'
   | 'admin_debit'
   | 'treasury_sync';
+
+export type DebitRequestStatus = 'pending' | 'paid' | 'cancelled';
+
+export interface DebitRequest {
+  id: string;
+  targetUid: string;
+  targetName: string;
+  targetMatricula: string;
+  amount: number;
+  title: string;
+  reason: string;
+  status: DebitRequestStatus;
+  createdByUid: string;
+  createdByName: string;
+  paymentTransactionId: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
 
 export interface TreasuryWallet {
   balance: number;
@@ -123,13 +142,14 @@ export const ITEM_STATUS_LABELS: Record<ItemStatus, string> = {
   archived: 'Arquivado',
   active: 'Aberto para lances',
   payment_open: 'Liberado para pagamento',
-  paid: 'Pago e encerrado',
+  paid: 'Pago · Arquivado',
   cancelled: 'Cancelado',
 };
 
 export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   initial_bonus: 'Bônus de cadastro',
   auction_payment: 'Pagamento (Carteira ADM)',
+  debit_payment: 'Cobrança ADM paga',
   admin_credit: 'Crédito pelo ADM',
   admin_debit: 'Débito pelo ADM',
   treasury_sync: 'Conciliação Carteira ADM',
