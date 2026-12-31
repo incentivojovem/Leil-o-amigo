@@ -4,14 +4,15 @@ Aplicação web responsiva (mobile e desktop) para realizar leilões privados en
 
 ## Principais Recursos
 
-- **Login com nome/e-mail + senha, recuperação e persistência**: Permite criar conta e entrar usando **nome de usuário ou e-mail + senha** (via Firebase Auth), com **recuperação de senha por e-mail**, persistência automática (`Manter conectado neste dispositivo`) e **Google** como segunda opção. Contas antigas sem senha podem vincular **e-mail e senha** (ou Google) pela aba **Carteira** mantendo o mesmo saldo, matrícula e status `ADM`.
+- **Login limpo no celular, senha, recuperação e persistência**: Em telas mobile, o login oculta imagens e texto promocional para manter o foco no acesso. Permite criar conta e entrar usando **nome de usuário ou e-mail + senha** (via Firebase Auth), com **recuperação de senha por e-mail**, persistência automática (`Manter conectado neste dispositivo`) e **Google** como segunda opção. Contas antigas sem senha podem vincular **e-mail e senha** (ou Google) pela aba **Carteira** mantendo o mesmo saldo, matrícula e status `ADM`.
+- **Bloqueio de carregamento anti-toque duplo**: Um overlay de carregamento acompanha logins, recarregamentos, lances, pagamentos, uploads e ações administrativas para impedir toques duplicados.
 - **Acesso ADM direto pelo banco**: Toda conta criada inicia com `status: "ativo"`. O criador pode alterar o campo `status` de qualquer usuário para `"adm"` diretamente no Firestore Console para conceder acesso completo ao painel administrativo.
-- **Carteira ADM (tesouraria do leilão)**: Todos os pagamentos efetuados pelos vencedores dos itens são debitados do comprador e **creditados automaticamente na Carteira ADM** (`/treasury/main`). O administrador acompanha o saldo, total recebido, total repassado e pode enviar moedas aos participantes diretamente da Carteira ADM (ou emitir bônus do sistema).
+- **Carteira ADM e notificação de débito instantânea**: Todos os pagamentos efetuados pelos vencedores dos itens são debitados do comprador, **arquivam o item automaticamente** (ocultando da tela Leilão e agrupando em **Arquivados** no Admin como `Pago · Arquivado`) e são **creditados na Carteira ADM** (`/treasury/main`). O ADM também pode criar uma **notificação de débito** na Carteira ou no painel Admin; o usuário recebe um card instantâneo na tela com confirmação rápida em 2 cliques (**Pagar agora → Confirmar**).
 - **Transações assíncronas blindadas**:
   - Todas as leituras (`tx.get`) ocorrem antes das escritas dentro de `runTransaction` do Firestore (sem sobrescrever saldo em concorrência).
-  - IDs determinísticos de idempotência (`pay_{itemId}` e `adm_...`) bloqueiam cobranças ou ajustes duplicados mesmo em reenvio de rede.
+  - IDs determinísticos de idempotência (`pay_{itemId}`, `debpay_{requestId}` e `adm_...`) bloqueiam cobranças ou ajustes duplicados mesmo em reenvio de rede.
   - Travas síncronas (`useRef`) impedem duplo clique rápido no celular antes do estado React atualizar.
-- **Painel administrativo completo**: Visão geral com Carteira ADM e indicadores, cadastro de itens (upload de foto comprimida, URL ou galeria integrada) com opção **Público** ou **Arquivado** (para publicar na tela Leilão depois ou excluir), liberação de pagamento, créditos/débitos com motivo obrigatório, bloqueio/desbloqueio, promoção ADM e exportação CSV.
+- **Painel administrativo completo**: Visão geral com Carteira ADM e indicadores, cadastro de itens (upload de foto comprimida, URL ou galeria integrada) com opção **Público** ou **Arquivado** (para publicar na tela Leilão depois ou excluir), liberação de pagamento, notificações de débito (`Cobrar`), créditos/débitos com motivo obrigatório, bloqueio/desbloqueio, promoção ADM e exportação CSV.
 
 ## Tecnologias
 

@@ -715,7 +715,8 @@ service cloud.firestore {
 
     // Carteira ADM (tesouraria que acumula o valor dos itens pagos)
     match /treasury/{walletId} {
-      allow get: if walletId == 'main' && isAdmin();
+      // Participants must read treasury/main inside atomic payment transactions (no PII stored; list remains denied)
+      allow get: if walletId == 'main' && isParticipant();
       allow list: if false;
 
       allow create: if walletId == 'main' &&
@@ -1113,7 +1114,17 @@ service cloud.firestore {
     }
 
     match /transactions/{txId} {
-      allow get: if isValidId(txId) && (isAdmin() || (isParticipant() && resource.data.targetUid == request.auth.uid));
+      // Allow checking existence (resource == null) of deterministic pay_/debpay_ idempotency receipts during payment transactions
+      allow get: if isValidId(txId) && (
+        isAdmin() ||
+        (
+          isParticipant() &&
+          (
+            (resource == null && txId.matches('^(pay|debpay)_.*')) ||
+            (resource != null && resource.data.targetUid == request.auth.uid)
+          )
+        )
+      );
       allow list: if isAdmin() || (isParticipant() && resource.data.targetUid == request.auth.uid);
 
       allow create: if isParticipant() &&

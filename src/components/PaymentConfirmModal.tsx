@@ -18,7 +18,7 @@ export function PaymentConfirmModal({
   onClose,
   onSuccess,
 }: PaymentConfirmModalProps) {
-  const [confirmed, setConfirmed] = useState(false);
+  const [confirmStep, setConfirmStep] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const inFlightRef = useRef(false);
@@ -30,7 +30,7 @@ export function PaymentConfirmModal({
   const hasBalance = balanceAfter >= 0;
 
   const handleConfirmPayment = async () => {
-    if (inFlightRef.current || !confirmed || !hasBalance || submitting) return;
+    if (inFlightRef.current || !hasBalance || submitting) return;
     inFlightRef.current = true;
     setError('');
     setSubmitting(true);
@@ -133,23 +133,17 @@ export function PaymentConfirmModal({
             </div>
           )}
 
-          {hasBalance && (
-            <label className="flex items-start gap-3 text-sm text-[#0F172A] cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-                disabled={submitting}
-                className="mt-0.5 w-4 h-4 accent-[#2563EB] rounded cursor-pointer"
-              />
-              <span>
-                Confirmo o pagamento de{' '}
-                <strong className="font-mono tabular-nums">
-                  {formatCoins(price)}
-                </strong>{' '}
-                moedas (creditado na Carteira ADM). Ao concluir, este item será arquivado automaticamente.
-              </span>
-            </label>
+          {hasBalance && confirmStep && (
+            <div
+              role="status"
+              className="text-sm text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-4 py-3 leading-relaxed"
+            >
+              Confirmar o pagamento de{' '}
+              <strong className="font-mono tabular-nums">
+                {formatCoins(price)}
+              </strong>{' '}
+              moedas para a Carteira ADM? Ao concluir, este item será arquivado automaticamente.
+            </div>
           )}
 
           {error && (
@@ -162,22 +156,45 @@ export function PaymentConfirmModal({
           )}
 
           <div className="flex items-center gap-3 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={submitting}
-              className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] rounded-xl transition-colors cursor-pointer"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={!confirmed || !hasBalance || submitting}
-              onClick={() => void handleConfirmPayment()}
-              className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {submitting ? 'Processando...' : 'Pagar agora'}
-            </button>
+            {confirmStep && hasBalance ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmStep(false)}
+                  disabled={submitting}
+                  className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] rounded-xl transition-colors cursor-pointer"
+                >
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleConfirmPayment()}
+                  className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#059669] hover:bg-[#047857] disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {submitting ? 'Concluindo...' : 'Confirmar'}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  disabled={submitting}
+                  className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:bg-[#F1F5F9] rounded-xl transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={!hasBalance || submitting}
+                  onClick={() => setConfirmStep(true)}
+                  className="flex-1 min-h-[44px] px-4 py-2.5 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  Pagar agora
+                </button>
+              </>
+            )}
           </div>
         </div>
       </div>
