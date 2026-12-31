@@ -58,10 +58,25 @@
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "matricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
         "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
-        "authMethod": { "type": "string", "enum": ["direct", "google"] },
+        "authMethod": { "type": "string", "enum": ["direct", "password", "google"] },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["lookupId", "uid", "matricula", "displayName", "authMethod", "createdAt"]
+    },
+    "LoginAlias": {
+      "title": "LoginAlias",
+      "description": "Mapeamento hash SHA-256 do nome normalizado para o e-mail de acesso (sem listagem pública) para login e recuperação de senha por nome.",
+      "type": "object",
+      "properties": {
+        "aliasId": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "matricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "authMethod": { "type": "string", "enum": ["password", "google"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["aliasId", "uid", "email", "displayName", "matricula", "authMethod", "createdAt"]
     },
     "UserAccount": {
       "title": "UserAccount",
@@ -230,6 +245,10 @@
     "/accountLookups/{lookupId}": {
       "schema": { "$ref": "#/entities/AccountLookup" },
       "description": "Índice hash de login (nome + data) sem listagem pública."
+    },
+    "/loginAliases/{aliasId}": {
+      "schema": { "$ref": "#/entities/LoginAlias" },
+      "description": "Alias hash (nome normalizado -> e-mail) para login e recuperação de senha."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },

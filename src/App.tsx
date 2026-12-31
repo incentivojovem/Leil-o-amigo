@@ -150,13 +150,18 @@ function AuctionApp() {
     (emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL) ||
     isUserAdmin(userAccount);
 
-  // Backfill accountLookups hash silently for existing accounts so returning users are recognized
+  // Backfill accountLookups & loginAliases hashes silently for existing accounts
   const userAccountUid = userAccount?.uid ?? null;
-  const isAnonymousUser = firebaseUser?.isAnonymous ?? true;
+  const authMethod: 'direct' | 'password' | 'google' = firebaseUser?.isAnonymous
+    ? 'direct'
+    : firebaseUser?.providerData.some((p) => p.providerId === 'google.com')
+    ? 'google'
+    : 'password';
+  const isGoogleAuthUser = authMethod === 'google';
   useEffect(() => {
     if (!authReady || !uid || !userAccount) return;
-    void ensureOwnAccountLookup(userAccount, isAnonymousUser);
-  }, [authReady, uid, userAccountUid, isAnonymousUser]);
+    void ensureOwnAccountLookup(userAccount, authMethod, email);
+  }, [authReady, uid, userAccountUid, authMethod, email]);
 
   // 3. Auction items listener
   useEffect(() => {
@@ -324,7 +329,7 @@ function AuctionApp() {
     return (
       <AuthGate
         firebaseUser={firebaseUser}
-        authLoading={Boolean(firebaseUser && !firebaseUser.isAnonymous && profileLoading)}
+        authLoading={Boolean(firebaseUser && isGoogleAuthUser && profileLoading)}
         onGoogleSignIn={handleGoogleSignIn}
         onSignOut={handleSignOut}
         onRegistered={(account) => {
@@ -634,6 +639,7 @@ function AuctionApp() {
           <WalletView
             user={userAccount}
             isAnonymous={firebaseUser.isAnonymous}
+            authMethod={authMethod}
             authEmail={firebaseUser.email || ''}
             items={items}
             transactions={myTransactions}

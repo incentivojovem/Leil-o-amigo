@@ -28,14 +28,21 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
 
+    function isPasswordUser() {
+      return isSignedIn() &&
+        request.auth.token.firebase.sign_in_provider == 'password' &&
+        request.auth.token.email is string &&
+        request.auth.token.email.size() >= 3;
+    }
+
     function isAnonymousUser() {
       return isSignedIn() &&
         request.auth.token.firebase.sign_in_provider == 'anonymous';
     }
 
-    // Allows both verified Google accounts and direct name+birthdate participants
+    // Allows verified Google, Email/Password, and direct anonymous participants
     function isParticipant() {
-      return isVerifiedUser() || isAnonymousUser();
+      return isVerifiedUser() || isPasswordUser() || isAnonymousUser();
     }
 
     function isOwner(userId) {
@@ -189,7 +196,40 @@ service cloud.firestore {
         data.displayName is string &&
         data.displayName.size() >= 2 &&
         data.displayName.size() <= 80 &&
-        data.authMethod in ['direct', 'google'] &&
+        data.authMethod in ['direct', 'password', 'google'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLoginAlias(data, aliasId) {
+      return data.keys().hasAll([
+          'aliasId',
+          'uid',
+          'email',
+          'displayName',
+          'matricula',
+          'authMethod',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'aliasId',
+          'uid',
+          'email',
+          'displayName',
+          'matricula',
+          'authMethod',
+          'createdAt'
+        ]) &&
+        data.aliasId == aliasId &&
+        aliasId.matches('^[a-f0-9]{64}$') &&
+        isValidId(data.uid) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 200 &&
+        data.displayName is string &&
+        data.displayName.size() >= 2 &&
+        data.displayName.size() <= 80 &&
+        isValidMatricula(data.matricula) &&
+        data.authMethod in ['password', 'google'] &&
         data.createdAt is timestamp;
     }
 
@@ -672,6 +712,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         (
           (isAnonymousUser() && incoming().authMethod == 'direct') ||
+          (isPasswordUser() && incoming().authMethod == 'password') ||
           (isVerifiedUser() && incoming().authMethod == 'google')
         );
 
@@ -685,11 +726,43 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'authMethod']) &&
         (
           incoming().authMethod == existing().authMethod ||
+          (isPasswordUser() && incoming().authMethod == 'password') ||
           (isVerifiedUser() && incoming().authMethod == 'google')
         );
 
       allow delete: if isParticipant() &&
         lookupId.matches('^[a-f0-9]{64}$') &&
+        existing().uid == request.auth.uid;
+    }
+
+    match /loginAliases/{aliasId} {
+      // Exact-hash get only for resolving username/name -> email on login/reset
+      allow get: if isParticipant() && aliasId.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+
+      allow create: if isParticipant() &&
+        aliasId.matches('^[a-f0-9]{64}$') &&
+        isValidLoginAlias(incoming(), aliasId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        (
+          (isPasswordUser() && incoming().authMethod == 'password') ||
+          (isVerifiedUser() && incoming().authMethod == 'google')
+        );
+
+      allow update: if isParticipant() &&
+        aliasId.matches('^[a-f0-9]{64}$') &&
+        isValidLoginAlias(incoming(), aliasId) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == existing().email &&
+        incoming().matricula == existing().matricula &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'authMethod']);
+
+      allow delete: if isParticipant() &&
+        aliasId.matches('^[a-f0-9]{64}$') &&
         existing().uid == request.auth.uid;
     }
 
@@ -705,6 +778,11 @@ service cloud.firestore {
             isVerifiedUser() &&
             incoming().email == request.auth.token.email &&
             (incoming().role == 'user' || (isBootstrappedAdmin() && incoming().role == 'admin'))
+          ) ||
+          (
+            isPasswordUser() &&
+            incoming().email == request.auth.token.email &&
+            incoming().role == 'user'
           ) ||
           (
             isAnonymousUser() &&
@@ -726,21 +804,32 @@ service cloud.firestore {
         isValidId(userId) &&
         isValidUser(incoming(), userId) &&
         incoming().uid == existing().uid &&
-        incoming().email == existing().email &&
         incoming().matricula == existing().matricula &&
         incoming().registrationSeq == existing().registrationSeq &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           (
-            isOwner(userId) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'birthDate', 'updatedAt'])
+            incoming().email == existing().email &&
+            (
+              (
+                isOwner(userId) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'birthDate', 'updatedAt'])
+              ) ||
+              isOwnerPaymentUpdate(userId) ||
+              isAdminBalanceAdjust(userId) ||
+              (
+                isAdmin() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'birthDate', 'updatedAt'])
+              )
+            )
           ) ||
-          isOwnerPaymentUpdate(userId) ||
-          isAdminBalanceAdjust(userId) ||
           (
-            isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'displayName', 'birthDate', 'updatedAt'])
+            isOwner(userId) &&
+            existing().email == '' &&
+            (isVerifiedUser() || isPasswordUser()) &&
+            incoming().email == request.auth.token.email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
           )
         );
 

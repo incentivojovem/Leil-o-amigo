@@ -4,7 +4,7 @@ Aplicação web responsiva (mobile e desktop) para realizar leilões privados en
 
 ## Principais Recursos
 
-- **Persistência de login e abas Entrar / Criar conta**: Mantém o acesso conectado entre recarregamentos (`browserLocalPersistence` com opção **"Manter conectado neste dispositivo"**). Na aba **Entrar**, é possível verificar contas já criadas com **nome e data** (identificando se usam Google e orientando a entrar com Google quando aplicável) e evitar cadastros duplicados. Contas criadas sem Google também podem vincular uma conta Google pela aba **Carteira** para acessar o mesmo perfil, saldo e matrícula em qualquer aparelho.
+- **Login com nome/e-mail + senha, recuperação e persistência**: Permite criar conta e entrar usando **nome de usuário ou e-mail + senha** (via Firebase Auth), com **recuperação de senha por e-mail**, persistência automática (`Manter conectado neste dispositivo`) e **Google** como segunda opção. Contas antigas sem senha podem vincular **e-mail e senha** (ou Google) pela aba **Carteira** mantendo o mesmo saldo, matrícula e status `ADM`.
 - **Acesso ADM direto pelo banco**: Toda conta criada inicia com `status: "ativo"`. O criador pode alterar o campo `status` de qualquer usuário para `"adm"` diretamente no Firestore Console para conceder acesso completo ao painel administrativo.
 - **Carteira ADM (tesouraria do leilão)**: Todos os pagamentos efetuados pelos vencedores dos itens são debitados do comprador e **creditados automaticamente na Carteira ADM** (`/treasury/main`). O administrador acompanha o saldo, total recebido, total repassado e pode enviar moedas aos participantes diretamente da Carteira ADM (ou emitir bônus do sistema).
 - **Transações assíncronas blindadas**:
@@ -17,7 +17,7 @@ Aplicação web responsiva (mobile e desktop) para realizar leilões privados en
 
 - React 19 + TypeScript + Vite
 - Tailwind CSS v4
-- Firebase Authentication (Anônimo + Google) e Cloud Firestore
+- Firebase Authentication (E-mail/senha + Google + Anônimo opcional para busca por nome) e Cloud Firestore
 - Lucide Icons
 
 ## Executando localmente
@@ -29,11 +29,12 @@ npm run dev
 
 O servidor inicia em `http://localhost:3000`.
 
-## Ativar cadastro sem Google no Firebase Console
+## Ativar provedores de login no Firebase Console
 
 1. Acesse **Authentication → Sign-in method** no seu projeto Firebase.
-2. Ative o provedor **Anônimo (Anonymous)** e salve.
-3. Mantenha o provedor **Google** ativo para a segunda opção de login.
+2. Ative **E-mail/senha (Email/Password)** e salve.
+3. Mantenha **Google** ativo para a segunda opção de login.
+4. Opcional: mantenha **Anônimo (Anonymous)** ativo para permitir login/recuperação digitando apenas o **nome** (além do e-mail completo).
 
 ## Como promover um usuário a ADM pelo banco
 

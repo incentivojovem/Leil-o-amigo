@@ -53,6 +53,14 @@ export async function computeAccountLookupId(
   return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+export async function computeLoginAliasId(displayName: string): Promise<string> {
+  const normalized = normalizePersonName(displayName);
+  const data = new TextEncoder().encode(`lanceamigo-alias-v1:${normalized}`);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function formatCoins(value: number): string {
   const safe = Number.isFinite(value) ? Math.round(value) : 0;
   return new Intl.NumberFormat('pt-BR').format(safe);

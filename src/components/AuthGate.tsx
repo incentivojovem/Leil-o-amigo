@@ -1,17 +1,24 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { signInAnonymously, signOut, type User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { LogOut, ShieldCheck } from 'lucide-react';
+import { Eye, EyeOff, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
 import {
   extractFriendlyError,
-  findAccountLookup,
+  findLoginAlias,
   registerUserProfile,
 } from '../lib/auctionService';
 import { applyAuthPersistence, auth, db } from '../lib/firebase';
 import { formatCoins, resolveAssetUrl, SAMPLE_GALLERY } from '../lib/format';
 import { INITIAL_USER_BONUS, type UserAccount } from '../types/auction';
 
-type AuthMode = 'login' | 'register';
+type AuthMode = 'login' | 'register' | 'reset';
 
 interface AuthGateProps {
   firebaseUser: User | null;
@@ -22,6 +29,32 @@ interface AuthGateProps {
   authError: string;
 }
 
+function getFriendlyAuthError(err: unknown, fallback: string): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+  switch (code) {
+    case 'auth/operation-not-allowed':
+    case 'auth/admin-restricted-operator':
+      return 'O login por E-mail/senha ainda não está ativado no Firebase Console. Ative em Authentication → Sign-in method → E-mail/senha.';
+    case 'auth/email-already-in-use':
+      return 'Este e-mail já está cadastrado. Use a aba "Entrar" ou clique em "Esqueci minha senha".';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Nome/e-mail ou senha incorretos. Confira os dados ou recupere sua senha.';
+    case 'auth/invalid-email':
+      return 'Informe um endereço de e-mail válido.';
+    case 'auth/weak-password':
+      return 'A senha precisa ter pelo menos 6 caracteres.';
+    case 'auth/too-many-requests':
+      return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
+    default:
+      return extractFriendlyError(err, fallback);
+  }
+}
+
 export function AuthGate({
   firebaseUser,
   authLoading,
@@ -30,10 +63,20 @@ export function AuthGate({
   onRegistered,
   authError,
 }: AuthGateProps) {
-  const isCompletingGoogle = Boolean(firebaseUser && !firebaseUser.isAnonymous);
+  const isCompletingGoogle = Boolean(
+    firebaseUser &&
+      !firebaseUser.isAnonymous &&
+      firebaseUser.providerData.some((p) => p.providerId === 'google.com')
+  );
+
   const [mode, setMode] = useState<AuthMode>(isCompletingGoogle ? 'register' : 'login');
+  const [identifier, setIdentifier] = useState('');
   const [displayName, setDisplayName] = useState(firebaseUser?.displayName || '');
   const [birthDate, setBirthDate] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [highlightGoogle, setHighlightGoogle] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -43,41 +86,64 @@ export function AuthGate({
   const inFlightRef = useRef(false);
 
   useEffect(() => {
-    if (firebaseUser && !firebaseUser.isAnonymous) {
+    if (isCompletingGoogle) {
       setMode('register');
     }
     if (firebaseUser?.displayName) {
       setDisplayName((prev) => prev || firebaseUser.displayName || '');
     }
-  }, [firebaseUser]);
+  }, [firebaseUser, isCompletingGoogle]);
 
   const effectiveName = displayName || firebaseUser?.displayName || '';
 
-  const ensureAnonymousUser = async (): Promise<{
-    user: User;
-    createdTemp: boolean;
-  }> => {
-    if (firebaseUser) {
-      return { user: firebaseUser, createdTemp: false };
+  const resetMessages = () => {
+    setError('');
+    setInfoMessage('');
+    setHighlightGoogle(false);
+  };
+
+  /**
+   * Resolves a user-entered "nome" (without @) to its registered email via /loginAliases.
+   * Uses a brief anonymous session if the user isn't signed in yet, then signs out immediately.
+   */
+  const resolveEmailFromIdentifier = async (
+    rawInput: string
+  ): Promise<{ email: string; authMethod: 'password' | 'google' | 'unknown' } | null> => {
+    const clean = rawInput.trim();
+    if (clean.includes('@')) {
+      return { email: clean, authMethod: 'unknown' };
     }
-    await applyAuthPersistence(keepSignedIn);
+
+    let createdTemp = false;
     try {
-      const cred = await signInAnonymously(auth);
-      return { user: cred.user, createdTemp: true };
-    } catch (anonErr) {
+      if (!auth.currentUser) {
+        await applyAuthPersistence(false);
+        await signInAnonymously(auth);
+        createdTemp = true;
+      }
+      const alias = await findLoginAlias(clean);
+      if (!alias) {
+        return null;
+      }
+      return { email: alias.email, authMethod: alias.authMethod };
+    } catch (err) {
       const code =
-        anonErr && typeof anonErr === 'object' && 'code' in anonErr
-          ? String((anonErr as { code?: unknown }).code)
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
           : '';
       if (
         code === 'auth/operation-not-allowed' ||
         code === 'auth/admin-restricted-operator'
       ) {
         throw new Error(
-          'O login sem Google (Anônimo) ainda não foi ativado no Firebase Console. Ative em Authentication → Sign-in method → Anônimo, ou use a opção Google abaixo.'
+          'Para entrar pelo nome (sem @), ative o provedor Anônimo no Firebase Console — ou digite seu e-mail completo.'
         );
       }
-      throw anonErr;
+      throw err;
+    } finally {
+      if (createdTemp) {
+        await signOut(auth).catch(() => {});
+      }
     }
   };
 
@@ -85,66 +151,47 @@ export function AuthGate({
     e.preventDefault();
     if (inFlightRef.current || submitting || googleLoading) return;
     inFlightRef.current = true;
-    setError('');
-    setInfoMessage('');
-    setHighlightGoogle(false);
+    resetMessages();
     setSubmitting(true);
 
-    let createdTemp = false;
     try {
-      const cleanName = effectiveName.trim();
-      if (cleanName.length < 2) {
-        throw new Error('Informe seu nome completo (mínimo 2 caracteres).');
+      const cleanIdentifier = identifier.trim();
+      if (cleanIdentifier.length < 2) {
+        throw new Error('Informe seu nome de usuário ou e-mail.');
       }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate.trim())) {
-        throw new Error('Informe uma data de nascimento válida.');
+      if (password.length < 6) {
+        throw new Error('Informe sua senha (mínimo 6 caracteres).');
       }
 
-      const session = await ensureAnonymousUser();
-      createdTemp = session.createdTemp;
-
-      const found = await findAccountLookup(cleanName, birthDate);
-      if (!found) {
-        if (createdTemp) {
-          await signOut(auth).catch(() => {});
-        }
+      const resolved = await resolveEmailFromIdentifier(cleanIdentifier);
+      if (!resolved) {
         setError(
-          'Nenhuma conta encontrada com esse nome e data de nascimento. Confira os dados ou mude para a aba "Criar conta".'
+          'Nenhuma conta encontrada com esse nome. Tente digitar seu e-mail completo ou crie uma conta.'
         );
         return;
       }
-
-      if (found.authMethod === 'google') {
-        if (createdTemp) {
-          await signOut(auth).catch(() => {});
-        }
+      if (resolved.authMethod === 'google') {
         setHighlightGoogle(true);
         setInfoMessage(
-          `Encontramos sua conta (${found.matricula}) cadastrada com Google. Clique em "Entrar com Google" abaixo para manter seu saldo e histórico.`
+          'Esta conta foi cadastrada com Google. Clique em "Entrar com Google" abaixo.'
         );
         return;
       }
 
-      // Direct account (nome + data without Google)
-      if (found.uid === session.user.uid) {
-        const userSnap = await getDoc(doc(db, 'users', session.user.uid));
-        if (userSnap.exists()) {
-          onRegistered(userSnap.data() as UserAccount);
-          return;
-        }
+      await applyAuthPersistence(keepSignedIn);
+      const cred = await signInWithEmailAndPassword(auth, resolved.email, password);
+      const userSnap = await getDoc(doc(db, 'users', cred.user.uid));
+      if (userSnap.exists()) {
+        onRegistered(userSnap.data() as UserAccount);
+      } else {
+        setInfoMessage(
+          'Login confirmado! Complete seu nome e data de nascimento para ativar seu perfil.'
+        );
+        setMode('register');
+        setEmail(resolved.email);
       }
-
-      if (createdTemp) {
-        await signOut(auth).catch(() => {});
-      }
-      setInfoMessage(
-        `Conta encontrada: ${found.displayName} (${found.matricula}). Por segurança, contas sem Google permanecem conectadas apenas ao navegador onde foram criadas. Abra nesse mesmo navegador ou vincule uma conta Google pela aba Carteira para entrar em qualquer aparelho.`
-      );
     } catch (err) {
-      if (createdTemp) {
-        await signOut(auth).catch(() => {});
-      }
-      setError(extractFriendlyError(err, 'Não foi possível verificar seu cadastro.'));
+      setError(getFriendlyAuthError(err, 'Não foi possível entrar na sua conta.'));
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -155,34 +202,105 @@ export function AuthGate({
     e.preventDefault();
     if (inFlightRef.current || submitting || googleLoading) return;
     inFlightRef.current = true;
-    setError('');
-    setInfoMessage('');
-    setHighlightGoogle(false);
+    resetMessages();
     setSubmitting(true);
 
-    let createdTemp = false;
     try {
-      const session = await ensureAnonymousUser();
-      createdTemp = session.createdTemp;
+      if (isCompletingGoogle && firebaseUser) {
+        const account = await registerUserProfile({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || '',
+          displayName: effectiveName,
+          birthDate,
+          emailVerified: firebaseUser.emailVerified,
+          isAnonymous: false,
+          authMethod: 'google',
+        });
+        onRegistered(account);
+        return;
+      }
 
+      // Already authenticated via password (finishing incomplete profile)
+      if (firebaseUser && !firebaseUser.isAnonymous) {
+        const account = await registerUserProfile({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || email,
+          displayName: effectiveName,
+          birthDate,
+          emailVerified: firebaseUser.emailVerified,
+          isAnonymous: false,
+          authMethod: 'password',
+        });
+        onRegistered(account);
+        return;
+      }
+
+      // New Email/Password account
+      const cleanEmail = email.trim();
+      if (!cleanEmail.includes('@')) {
+        throw new Error('Informe um endereço de e-mail válido.');
+      }
+      if (password.length < 6) {
+        throw new Error('A senha precisa ter pelo menos 6 caracteres.');
+      }
+      if (password !== confirmPassword) {
+        throw new Error('As senhas digitadas não conferem.');
+      }
+
+      await applyAuthPersistence(keepSignedIn);
+      const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
       const account = await registerUserProfile({
-        uid: session.user.uid,
-        email: session.user.email || '',
+        uid: cred.user.uid,
+        email: cred.user.email || cleanEmail,
         displayName: effectiveName,
         birthDate,
-        emailVerified: session.user.emailVerified,
-        isAnonymous: session.user.isAnonymous,
+        emailVerified: cred.user.emailVerified,
+        isAnonymous: false,
+        authMethod: 'password',
       });
       onRegistered(account);
     } catch (err) {
-      const msg = extractFriendlyError(err, 'Não foi possível concluir seu cadastro.');
-      if (createdTemp && msg.includes('Já existe uma conta')) {
-        await signOut(auth).catch(() => {});
-        if (msg.includes('Google')) {
-          setHighlightGoogle(true);
-        }
+      setError(getFriendlyAuthError(err, 'Não foi possível concluir seu cadastro.'));
+    } finally {
+      inFlightRef.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (inFlightRef.current || submitting || googleLoading) return;
+    inFlightRef.current = true;
+    resetMessages();
+    setSubmitting(true);
+
+    try {
+      const cleanIdentifier = identifier.trim();
+      if (cleanIdentifier.length < 2) {
+        throw new Error('Informe seu nome cadastrado ou e-mail.');
       }
-      setError(msg);
+
+      const resolved = await resolveEmailFromIdentifier(cleanIdentifier);
+      if (!resolved) {
+        setError(
+          'Não encontramos conta com esse nome. Tente informar o e-mail completo.'
+        );
+        return;
+      }
+      if (resolved.authMethod === 'google') {
+        setHighlightGoogle(true);
+        setInfoMessage(
+          'Esta conta usa login do Google — não precisa de senha. Clique em "Entrar com Google" abaixo.'
+        );
+        return;
+      }
+
+      await sendPasswordResetEmail(auth, resolved.email);
+      setInfoMessage(
+        `Enviamos um link de redefinição de senha para ${resolved.email}. Confira sua caixa de entrada e a pasta de spam.`
+      );
+    } catch (err) {
+      setError(getFriendlyAuthError(err, 'Não foi possível enviar o e-mail de recuperação.'));
     } finally {
       inFlightRef.current = false;
       setSubmitting(false);
@@ -192,9 +310,7 @@ export function AuthGate({
   const handleGoogleClick = async () => {
     if (inFlightRef.current || submitting || googleLoading) return;
     inFlightRef.current = true;
-    setError('');
-    setInfoMessage('');
-    setHighlightGoogle(false);
+    resetMessages();
     setGoogleLoading(true);
     try {
       await onGoogleSignIn(keepSignedIn);
@@ -245,11 +361,11 @@ export function AuthGate({
                 Dê lances, dispute itens e controle tudo em tempo real.
               </h1>
               <p className="text-base text-[#475569] leading-relaxed max-w-[48ch]">
-                Entre na sua conta ou cadastre-se em segundos para receber sua matrícula automática e{' '}
+                Entre com seu nome ou e-mail e senha de qualquer celular ou computador. Novos cadastros recebem matrícula automática e{' '}
                 <strong className="font-semibold text-[#059669] tabular-nums">
                   {formatCoins(INITIAL_USER_BONUS)} moedas
                 </strong>{' '}
-                iniciais. Seu acesso permanece salvo neste navegador.
+                iniciais.
               </p>
             </div>
 
@@ -273,18 +389,16 @@ export function AuthGate({
             </div>
           </div>
 
-          {/* Right auth card: Entrar / Criar conta with Name + Birthdate FIRST, Google SECOND */}
+          {/* Right auth card: Entrar / Criar conta / Recuperar senha */}
           <div className="lg:col-span-6 flex items-center">
             <div className="w-full max-w-md lg:ml-auto bg-white border border-[#E2E8F0] rounded-2xl p-6 sm:p-8 shadow-sm space-y-5">
-              {!isCompletingGoogle && (
+              {!isCompletingGoogle && mode !== 'reset' && (
                 <div className="grid grid-cols-2 gap-1 p-1 bg-[#E8EDF7] rounded-xl">
                   <button
                     type="button"
                     onClick={() => {
                       setMode('login');
-                      setError('');
-                      setInfoMessage('');
-                      setHighlightGoogle(false);
+                      resetMessages();
                     }}
                     className={`min-h-[38px] text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
                       mode === 'login'
@@ -298,9 +412,7 @@ export function AuthGate({
                     type="button"
                     onClick={() => {
                       setMode('register');
-                      setError('');
-                      setInfoMessage('');
-                      setHighlightGoogle(false);
+                      resetMessages();
                     }}
                     className={`min-h-[38px] text-sm font-semibold rounded-lg transition-colors cursor-pointer ${
                       mode === 'register'
@@ -317,75 +429,99 @@ export function AuthGate({
                 <h2 className="font-display text-2xl font-bold text-[#0F172A] tracking-tight">
                   {isCompletingGoogle
                     ? 'Complete seu cadastro'
+                    : mode === 'reset'
+                    ? 'Recuperar senha'
                     : mode === 'login'
                     ? 'Acessar minha conta'
                     : 'Criar cadastro'}
                 </h2>
                 <p className="text-sm text-[#475569] mt-1.5 leading-relaxed">
-                  {isCompletingGoogle || mode === 'register' ? (
+                  {mode === 'reset' ? (
+                    'Informe seu nome cadastrado ou e-mail para receber o link de nova senha.'
+                  ) : isCompletingGoogle || mode === 'register' ? (
                     <>
-                      Informe nome e data de nascimento para ganhar sua matrícula única e{' '}
+                      Crie seu acesso com e-mail e senha para ganhar sua matrícula e{' '}
                       <span className="font-mono font-semibold text-[#059669] tabular-nums">
                         {formatCoins(INITIAL_USER_BONUS)} moedas
                       </span>
                       .
                     </>
                   ) : (
-                    'Informe o mesmo nome completo e data de nascimento do cadastro, ou entre com Google.'
+                    'Use seu nome de usuário ou e-mail junto com sua senha.'
                   )}
                 </p>
               </div>
 
-              <form
-                onSubmit={
-                  mode === 'login' && !isCompletingGoogle
-                    ? handleLoginSubmit
-                    : handleRegisterSubmit
-                }
-                className="space-y-4"
-              >
-                <div>
-                  <label
-                    htmlFor="reg-name"
-                    className="block text-sm font-medium text-[#0F172A] mb-1.5"
-                  >
-                    Nome completo
-                  </label>
-                  <input
-                    id="reg-name"
-                    type="text"
-                    required
-                    minLength={2}
-                    maxLength={80}
-                    autoComplete="name"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder={firebaseUser?.displayName || 'Digite seu nome completo'}
-                    className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
-                  />
-                </div>
+              {/* LOGIN FORM */}
+              {!isCompletingGoogle && mode === 'login' && (
+                <form onSubmit={handleLoginSubmit} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="login-id"
+                      className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                    >
+                      Nome de usuário ou e-mail
+                    </label>
+                    <input
+                      id="login-id"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={200}
+                      autoComplete="username"
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="Ex.: joao@email.com ou João Silva"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                    />
+                  </div>
 
-                <div>
-                  <label
-                    htmlFor="reg-birth"
-                    className="block text-sm font-medium text-[#0F172A] mb-1.5"
-                  >
-                    Data de nascimento
-                  </label>
-                  <input
-                    id="reg-birth"
-                    type="date"
-                    required
-                    max={new Date().toISOString().slice(0, 10)}
-                    min="1900-01-01"
-                    autoComplete="bday"
-                    value={birthDate}
-                    onChange={(e) => setBirthDate(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors tabular-nums"
-                  />
-                </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label
+                        htmlFor="login-password"
+                        className="block text-sm font-medium text-[#0F172A]"
+                      >
+                        Senha
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode('reset');
+                          resetMessages();
+                        }}
+                        className="text-xs font-medium text-[#2563EB] hover:underline cursor-pointer"
+                      >
+                        Esqueci minha senha
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Digite sua senha"
+                        className="w-full min-h-[44px] pl-3.5 pr-11 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
 
-                {!isCompletingGoogle && (
                   <label className="flex items-center gap-2.5 text-xs text-[#475569] cursor-pointer select-none">
                     <input
                       type="checkbox"
@@ -395,51 +531,272 @@ export function AuthGate({
                     />
                     <span>Manter conectado neste dispositivo</span>
                   </label>
-                )}
 
-                {isCompletingGoogle && firebaseUser?.email && (
-                  <div className="text-xs text-[#475569] bg-[#F1F5F9] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span>Conta Google</span>
-                    <span className="font-mono text-[#0F172A] truncate">
-                      {firebaseUser.email}
-                    </span>
-                  </div>
-                )}
+                  {infoMessage && (
+                    <div
+                      role="status"
+                      className="text-sm text-[#1E3A8A] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-3 leading-relaxed"
+                    >
+                      {infoMessage}
+                    </div>
+                  )}
 
-                {infoMessage && (
-                  <div
-                    role="status"
-                    className="text-sm text-[#1E3A8A] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-3 leading-relaxed"
+                  {(error || authError) && (
+                    <div
+                      role="alert"
+                      className="text-sm text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-4 py-3 leading-relaxed"
+                    >
+                      {error || authError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || googleLoading}
+                    className="w-full min-h-[48px] px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
                   >
-                    {infoMessage}
-                  </div>
-                )}
+                    {submitting ? 'Entrando...' : 'Entrar'}
+                  </button>
+                </form>
+              )}
 
-                {(error || authError) && (
-                  <div
-                    role="alert"
-                    className="text-sm text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-4 py-3 leading-relaxed"
+              {/* REGISTER / COMPLETE PROFILE FORM */}
+              {(isCompletingGoogle || mode === 'register') && (
+                <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+                  <div>
+                    <label
+                      htmlFor="reg-name"
+                      className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                    >
+                      Nome completo
+                    </label>
+                    <input
+                      id="reg-name"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      autoComplete="name"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder={firebaseUser?.displayName || 'Seu nome completo'}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="reg-birth"
+                      className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                    >
+                      Data de nascimento
+                    </label>
+                    <input
+                      id="reg-birth"
+                      type="date"
+                      required
+                      max={new Date().toISOString().slice(0, 10)}
+                      min="1900-01-01"
+                      autoComplete="bday"
+                      value={birthDate}
+                      onChange={(e) => setBirthDate(e.target.value)}
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors tabular-nums"
+                    />
+                  </div>
+
+                  {!isCompletingGoogle && !(firebaseUser && !firebaseUser.isAnonymous) && (
+                    <>
+                      <div>
+                        <label
+                          htmlFor="reg-email"
+                          className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                        >
+                          E-mail
+                        </label>
+                        <input
+                          id="reg-email"
+                          type="email"
+                          required
+                          maxLength={200}
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="voce@email.com"
+                          className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label
+                            htmlFor="reg-password"
+                            className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                          >
+                            Senha
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="reg-password"
+                              type={showPassword ? 'text' : 'password'}
+                              required
+                              minLength={6}
+                              autoComplete="new-password"
+                              value={password}
+                              onChange={(e) => setPassword(e.target.value)}
+                              placeholder="Mínimo 6"
+                              className="w-full min-h-[44px] pl-3.5 pr-9 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword((prev) => !prev)}
+                              aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#0F172A] cursor-pointer"
+                            >
+                              {showPassword ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="reg-password-confirm"
+                            className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                          >
+                            Confirmar senha
+                          </label>
+                          <input
+                            id="reg-password-confirm"
+                            type={showPassword ? 'text' : 'password'}
+                            required
+                            minLength={6}
+                            autoComplete="new-password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder="Repita a senha"
+                            className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                          />
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2.5 text-xs text-[#475569] cursor-pointer select-none pt-0.5">
+                        <input
+                          type="checkbox"
+                          checked={keepSignedIn}
+                          onChange={(e) => setKeepSignedIn(e.target.checked)}
+                          className="w-4 h-4 rounded accent-[#2563EB] shrink-0"
+                        />
+                        <span>Manter conectado neste dispositivo</span>
+                      </label>
+                    </>
+                  )}
+
+                  {isCompletingGoogle && firebaseUser?.email && (
+                    <div className="text-xs text-[#475569] bg-[#F1F5F9] rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <span>Conta Google</span>
+                      <span className="font-mono text-[#0F172A] truncate">
+                        {firebaseUser.email}
+                      </span>
+                    </div>
+                  )}
+
+                  {infoMessage && (
+                    <div
+                      role="status"
+                      className="text-sm text-[#1E3A8A] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-4 py-3 leading-relaxed"
+                    >
+                      {infoMessage}
+                    </div>
+                  )}
+
+                  {(error || authError) && (
+                    <div
+                      role="alert"
+                      className="text-sm text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-4 py-3 leading-relaxed"
+                    >
+                      {error || authError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || googleLoading}
+                    className="w-full min-h-[48px] px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
                   >
-                    {error || authError}
+                    {submitting
+                      ? 'Gerando matrícula e saldo...'
+                      : 'Criar perfil e receber 1.000 moedas'}
+                  </button>
+                </form>
+              )}
+
+              {/* PASSWORD RECOVERY FORM */}
+              {!isCompletingGoogle && mode === 'reset' && (
+                <form onSubmit={handleResetSubmit} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="reset-id"
+                      className="block text-sm font-medium text-[#0F172A] mb-1.5"
+                    >
+                      Nome cadastrado ou e-mail
+                    </label>
+                    <input
+                      id="reset-id"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={200}
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder="Ex.: joao@email.com ou João Silva"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm text-[#0F172A] bg-[#F8FAFC] border border-[#CBD5E1] rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition-colors"
+                    />
                   </div>
-                )}
 
-                <button
-                  type="submit"
-                  disabled={submitting || googleLoading}
-                  className="w-full min-h-[48px] px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  {submitting
-                    ? mode === 'login' && !isCompletingGoogle
-                      ? 'Verificando cadastro...'
-                      : 'Gerando matrícula e saldo...'
-                    : mode === 'login' && !isCompletingGoogle
-                    ? 'Entrar com nome e data'
-                    : 'Criar perfil e receber 1.000 moedas'}
-                </button>
-              </form>
+                  {infoMessage && (
+                    <div
+                      role="status"
+                      className="text-sm text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-4 py-3 leading-relaxed"
+                    >
+                      {infoMessage}
+                    </div>
+                  )}
 
-              {!isCompletingGoogle && (
+                  {error && (
+                    <div
+                      role="alert"
+                      className="text-sm text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] rounded-xl px-4 py-3 leading-relaxed"
+                    >
+                      {error}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={submitting || googleLoading}
+                    className="w-full min-h-[48px] px-5 py-3 bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 text-white text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <KeyRound className="w-4 h-4" />
+                    {submitting ? 'Enviando...' : 'Enviar link de recuperação'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      resetMessages();
+                    }}
+                    className="w-full min-h-[40px] text-sm font-medium text-[#475569] hover:text-[#0F172A] cursor-pointer"
+                  >
+                    Voltar para Entrar
+                  </button>
+                </form>
+              )}
+
+              {!isCompletingGoogle && mode !== 'reset' && (
                 <>
                   <div className="relative flex items-center py-0.5">
                     <div className="flex-grow border-t border-[#E2E8F0]" />
@@ -487,7 +844,7 @@ export function AuthGate({
               <div className="pt-4 border-t border-[#E2E8F0] flex items-start gap-2.5 text-xs text-[#475569] leading-relaxed">
                 <ShieldCheck className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
                 <span>
-                  O login permanece salvo neste navegador. Para acessar sua conta em outros aparelhos, utilize ou vincule uma conta Google na aba Carteira.
+                  Acesso protegido com senha criptografada pelo Firebase Auth e persistência automática para continuar logado.
                 </span>
               </div>
             </div>

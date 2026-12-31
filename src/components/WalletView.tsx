@@ -1,7 +1,13 @@
 import { useState, type FormEvent } from 'react';
-import { linkWithPopup } from 'firebase/auth';
-import { LogOut, ShieldCheck } from 'lucide-react';
 import {
+  EmailAuthProvider,
+  linkWithCredential,
+  linkWithPopup,
+  sendPasswordResetEmail,
+} from 'firebase/auth';
+import { KeyRound, LogOut, ShieldCheck } from 'lucide-react';
+import {
+  bindEmailToUserAccount,
   extractFriendlyError,
   updateOwnProfile,
   upgradeLookupToGoogle,
@@ -21,6 +27,7 @@ import { ItemImage } from './ItemImage';
 interface WalletViewProps {
   user: UserAccount;
   isAnonymous: boolean;
+  authMethod: 'direct' | 'password' | 'google';
   authEmail: string;
   items: AuctionItem[];
   transactions: TransactionLedger[];
@@ -32,6 +39,7 @@ interface WalletViewProps {
 export function WalletView({
   user,
   isAnonymous,
+  authMethod,
   authEmail,
   items,
   transactions,
@@ -44,11 +52,19 @@ export function WalletView({
   const [birthDate, setBirthDate] = useState(user.birthDate);
   const [saving, setSaving] = useState(false);
   const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [showLinkPassword, setShowLinkPassword] = useState(false);
+  const [linkEmail, setLinkEmail] = useState('');
+  const [linkPassword, setLinkPassword] = useState('');
+  const [linkingPassword, setLinkingPassword] = useState(false);
+  const [sendingReset, setSendingReset] = useState(false);
   const [linkedEmail, setLinkedEmail] = useState('');
+  const [linkedMethod, setLinkedMethod] = useState<'password' | 'google' | null>(null);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [linkError, setLinkError] = useState('');
   const [error, setError] = useState('');
-  const effectiveIsAnonymous = isAnonymous && !linkedEmail;
+  const effectiveIsAnonymous = isAnonymous && !linkedMethod;
+  const effectiveAuthMethod = linkedMethod || authMethod;
+  const effectiveEmail = user.email || authEmail || linkedEmail;
 
   const pendingPayments = items.filter(
     (it) => it.status === 'payment_open' && it.currentWinnerUid === user.uid
@@ -69,7 +85,9 @@ export function WalletView({
         previousDisplayName: user.displayName,
         previousBirthDate: user.birthDate,
         matricula: user.matricula,
-        isAnonymous,
+        email: effectiveEmail,
+        authMethod: effectiveAuthMethod,
+        isAnonymous: effectiveIsAnonymous,
       });
       setEditing(false);
       onProfileSaved('Perfil atualizado com sucesso.');
@@ -80,14 +98,66 @@ export function WalletView({
     }
   };
 
+  const handleLinkPassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!auth.currentUser || linkingPassword) return;
+    setLinkError('');
+    const cleanEmail = linkEmail.trim();
+    if (!cleanEmail.includes('@')) {
+      setLinkError('Informe um endereço de e-mail válido.');
+      return;
+    }
+    if (linkPassword.length < 6) {
+      setLinkError('A senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+    setLinkingPassword(true);
+    try {
+      const credential = EmailAuthProvider.credential(cleanEmail, linkPassword);
+      const cred = await linkWithCredential(auth.currentUser, credential);
+      await cred.user.getIdToken(true);
+      await bindEmailToUserAccount(user, cred.user.email || cleanEmail, 'password');
+      setLinkedEmail(cred.user.email || cleanEmail);
+      setLinkedMethod('password');
+      setShowLinkPassword(false);
+      setConfirmSignOut(false);
+      setLinkPassword('');
+      onProfileSaved(
+        'E-mail e senha vinculados! Agora você pode entrar em qualquer celular ou PC mantendo sua matrícula, saldo e status.'
+      );
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/email-already-in-use' || code === 'auth/credential-already-in-use') {
+        setLinkError('Este e-mail já está em uso em outra conta. Escolha outro e-mail.');
+      } else if (code === 'auth/operation-not-allowed') {
+        setLinkError(
+          'Ative o login por E-mail/senha no Firebase Console (Authentication → Sign-in method).'
+        );
+      } else if (code === 'auth/weak-password') {
+        setLinkError('A senha precisa ter pelo menos 6 caracteres.');
+      } else {
+        setLinkError(
+          extractFriendlyError(err, 'Não foi possível vincular e-mail e senha.')
+        );
+      }
+    } finally {
+      setLinkingPassword(false);
+    }
+  };
+
   const handleLinkGoogle = async () => {
     if (!auth.currentUser || linkingGoogle) return;
     setLinkError('');
     setLinkingGoogle(true);
     try {
       const cred = await linkWithPopup(auth.currentUser, googleProvider);
-      await upgradeLookupToGoogle(user);
+      await cred.user.getIdToken(true);
+      await upgradeLookupToGoogle(user, cred.user.email || '');
       setLinkedEmail(cred.user.email || 'Google vinculado');
+      setLinkedMethod('google');
       setConfirmSignOut(false);
       onProfileSaved(
         'Conta Google vinculada! Agora você pode entrar com Google em qualquer aparelho mantendo sua matrícula e saldo.'
@@ -111,6 +181,24 @@ export function WalletView({
       }
     } finally {
       setLinkingGoogle(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!effectiveEmail || sendingReset) return;
+    setSendingReset(true);
+    setLinkError('');
+    try {
+      await sendPasswordResetEmail(auth, effectiveEmail);
+      onProfileSaved(
+        `Link de alteração de senha enviado para ${effectiveEmail}. Confira sua caixa de entrada e spam.`
+      );
+    } catch (err) {
+      setLinkError(
+        extractFriendlyError(err, 'Não foi possível enviar o link de alteração de senha.')
+      );
+    } finally {
+      setSendingReset(false);
     }
   };
 
@@ -197,7 +285,7 @@ export function WalletView({
                   <div className="flex justify-between gap-3">
                     <dt className="text-[#64748B]">Acesso</dt>
                     <dd className="text-[#0F172A] truncate max-w-[200px]">
-                      {user.email || authEmail || linkedEmail || 'Nome e data (sem Google)'}
+                      {effectiveEmail || 'Nome e data (local)'}
                     </dd>
                   </div>
                 </dl>
@@ -205,22 +293,94 @@ export function WalletView({
                 {effectiveIsAnonymous ? (
                   <div className="space-y-2.5 bg-[#F4F6FB] border border-[#E2E8F0] rounded-xl p-3.5">
                     <p className="text-xs text-[#475569] leading-relaxed">
-                      Seu login está salvo neste navegador. Vincule uma conta Google para manter sua matrícula{' '}
+                      Para entrar na matrícula{' '}
                       <span className="font-mono font-semibold text-[#0F172A]">
                         {user.matricula}
                       </span>{' '}
-                      e saldo em qualquer aparelho.
+                      em qualquer aparelho mantendo seu saldo e status, crie uma senha (sem precisar de Google) ou vincule o Google.
+                    </p>
+                    {linkError && (
+                      <p className="text-xs text-[#BE123C]">{linkError}</p>
+                    )}
+
+                    {showLinkPassword ? (
+                      <form onSubmit={handleLinkPassword} className="space-y-2 pt-1">
+                        <input
+                          type="email"
+                          required
+                          value={linkEmail}
+                          onChange={(e) => setLinkEmail(e.target.value)}
+                          placeholder="Seu e-mail"
+                          className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                        />
+                        <input
+                          type="password"
+                          required
+                          minLength={6}
+                          value={linkPassword}
+                          onChange={(e) => setLinkPassword(e.target.value)}
+                          placeholder="Crie uma senha (mín. 6)"
+                          className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:border-[#2563EB]"
+                        />
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowLinkPassword(false);
+                              setLinkError('');
+                            }}
+                            className="flex-1 min-h-[36px] text-xs font-medium text-[#475569] bg-white border border-[#CBD5E1] rounded-lg cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={linkingPassword}
+                            className="flex-1 min-h-[36px] text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg cursor-pointer disabled:opacity-60"
+                          >
+                            {linkingPassword ? 'Salvando...' : 'Salvar senha'}
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowLinkPassword(true);
+                            setLinkError('');
+                          }}
+                          className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors cursor-pointer"
+                        >
+                          Criar e-mail e senha (sem Google)
+                        </button>
+                        <button
+                          type="button"
+                          disabled={linkingGoogle}
+                          onClick={() => void handleLinkGoogle()}
+                          className="w-full min-h-[36px] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-white hover:bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          {linkingGoogle ? 'Vinculando...' : 'Ou vincular conta Google'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : effectiveAuthMethod === 'password' ? (
+                  <div className="space-y-2">
+                    <p className="text-xs text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3 py-2">
+                      Acesso persistente e protegido por e-mail e senha.
                     </p>
                     {linkError && (
                       <p className="text-xs text-[#BE123C]">{linkError}</p>
                     )}
                     <button
                       type="button"
-                      disabled={linkingGoogle}
-                      onClick={() => void handleLinkGoogle()}
-                      className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-white hover:bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                      disabled={sendingReset}
+                      onClick={() => void handleSendPasswordReset()}
+                      className="w-full min-h-[36px] px-3 py-1.5 text-xs font-medium text-[#2563EB] bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE] rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                     >
-                      {linkingGoogle ? 'Vinculando...' : 'Vincular conta Google'}
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {sendingReset ? 'Enviando link...' : 'Alterar senha (enviar e-mail)'}
                     </button>
                   </div>
                 ) : (

@@ -19,6 +19,7 @@ import {
   isUserBlocked,
   type AccountLookup,
   type AuctionItem,
+  type LoginAlias,
   type TreasuryWallet,
   type UserAccount,
   type UserRole,
@@ -27,6 +28,7 @@ import {
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
   computeAccountLookupId,
+  computeLoginAliasId,
   createSafeId,
   generateMatricula,
   isValidImageUrlInput,
@@ -108,12 +110,26 @@ export async function findAccountLookup(
   }
 }
 
+export async function findLoginAlias(nameOrUsername: string): Promise<LoginAlias | null> {
+  const cleanName = nameOrUsername.trim();
+  if (cleanName.length < 2) {
+    throw new Error('Informe seu nome de usuário ou e-mail.');
+  }
+  const aliasId = await computeLoginAliasId(cleanName);
+  try {
+    const snap = await getDoc(doc(db, 'loginAliases', aliasId));
+    return snap.exists() ? (snap.data() as LoginAlias) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `loginAliases/${aliasId}`);
+  }
+}
+
 export async function ensureOwnAccountLookup(
   user: UserAccount,
-  isAnonymous: boolean
+  authMethod: 'direct' | 'password' | 'google',
+  authEmail?: string
 ): Promise<void> {
   const lookupId = await computeAccountLookupId(user.displayName, user.birthDate);
-  const authMethod: 'direct' | 'google' = isAnonymous ? 'direct' : 'google';
   const lookupRef = doc(db, 'accountLookups', lookupId);
 
   try {
@@ -129,23 +145,68 @@ export async function ensureOwnAccountLookup(
       });
     } else {
       const data = snap.data() as AccountLookup;
+      const shouldUpgradeMethod =
+        (authMethod === 'google' && data.authMethod !== 'google') ||
+        (authMethod === 'password' && data.authMethod === 'direct');
       if (
         data.uid === user.uid &&
-        (data.displayName !== user.displayName ||
-          (authMethod === 'google' && data.authMethod !== 'google'))
+        (data.displayName !== user.displayName || shouldUpgradeMethod)
       ) {
         await updateDoc(lookupRef, {
           displayName: user.displayName,
-          authMethod: authMethod === 'google' ? 'google' : data.authMethod,
+          authMethod: shouldUpgradeMethod ? authMethod : data.authMethod,
         });
       }
     }
   } catch {
     // Non-blocking backfill for pre-existing accounts
   }
+
+  // Also backfill nome -> email alias for password & Google accounts
+  const effectiveEmail = (user.email || authEmail || '').trim();
+  if ((authMethod === 'password' || authMethod === 'google') && effectiveEmail.includes('@')) {
+    try {
+      const aliasId = await computeLoginAliasId(user.displayName);
+      const aliasRef = doc(db, 'loginAliases', aliasId);
+      const aliasSnap = await getDoc(aliasRef);
+      if (!aliasSnap.exists()) {
+        await setDoc(aliasRef, {
+          aliasId,
+          uid: user.uid,
+          email: effectiveEmail,
+          displayName: user.displayName,
+          matricula: user.matricula,
+          authMethod,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-blocking alias backfill
+    }
+  }
 }
 
-export async function upgradeLookupToGoogle(user: UserAccount): Promise<void> {
+export async function bindEmailToUserAccount(
+  user: UserAccount,
+  email: string,
+  authMethod: 'password' | 'google'
+): Promise<void> {
+  const cleanEmail = email.trim().slice(0, 200);
+  if (!cleanEmail.includes('@')) return;
+
+  // 1. One-time email binding on users/{uid} when previously empty
+  if (!user.email) {
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        email: cleanEmail,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal if already set or rule mismatch
+    }
+  }
+
+  // 2. Update accountLookup authMethod
   const lookupId = await computeAccountLookupId(user.displayName, user.birthDate);
   const lookupRef = doc(db, 'accountLookups', lookupId);
   try {
@@ -155,7 +216,7 @@ export async function upgradeLookupToGoogle(user: UserAccount): Promise<void> {
       if (data.uid === user.uid) {
         await updateDoc(lookupRef, {
           displayName: user.displayName,
-          authMethod: 'google',
+          authMethod,
         });
       }
     } else {
@@ -164,13 +225,37 @@ export async function upgradeLookupToGoogle(user: UserAccount): Promise<void> {
         uid: user.uid,
         matricula: user.matricula,
         displayName: user.displayName,
-        authMethod: 'google',
+        authMethod,
         createdAt: serverTimestamp(),
       });
     }
-  } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `accountLookups/${lookupId}`);
+  } catch {
+    // Non-fatal
   }
+
+  // 3. Create loginAlias for username/name + password/reset lookup
+  try {
+    const aliasId = await computeLoginAliasId(user.displayName);
+    const aliasRef = doc(db, 'loginAliases', aliasId);
+    const aliasSnap = await getDoc(aliasRef);
+    if (!aliasSnap.exists()) {
+      await setDoc(aliasRef, {
+        aliasId,
+        uid: user.uid,
+        email: cleanEmail,
+        displayName: user.displayName,
+        matricula: user.matricula,
+        authMethod,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-fatal if another user already uses this exact displayName
+  }
+}
+
+export async function upgradeLookupToGoogle(user: UserAccount, email?: string): Promise<void> {
+  await bindEmailToUserAccount(user, email || user.email || '', 'google');
 }
 
 export async function registerUserProfile(params: {
@@ -180,6 +265,7 @@ export async function registerUserProfile(params: {
   birthDate: string;
   emailVerified: boolean;
   isAnonymous?: boolean;
+  authMethod?: 'direct' | 'password' | 'google';
 }): Promise<UserAccount> {
   const cleanName = params.displayName.trim().slice(0, 80);
   const cleanEmail = params.isAnonymous ? '' : params.email.trim().slice(0, 200);
@@ -203,21 +289,29 @@ export async function registerUserProfile(params: {
     params.emailVerified &&
     cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL;
   const role: UserRole = isBootstrapped ? 'admin' : 'user';
-  const authMethod: 'direct' | 'google' = params.isAnonymous ? 'direct' : 'google';
+  const authMethod: 'direct' | 'password' | 'google' =
+    params.authMethod ||
+    (params.isAnonymous ? 'direct' : params.emailVerified ? 'google' : 'password');
   const bonusTxId = `bonus_${params.uid}`;
   const lookupId = await computeAccountLookupId(cleanName, cleanBirthDate);
+  const aliasId =
+    authMethod !== 'direct' && cleanEmail.includes('@')
+      ? await computeLoginAliasId(cleanName)
+      : null;
 
   try {
     return await runTransaction(db, async (tx) => {
       const userRef = doc(db, 'users', params.uid);
       const counterRef = doc(db, 'counters', 'matricula');
       const lookupRef = doc(db, 'accountLookups', lookupId);
+      const aliasRef = aliasId ? doc(db, 'loginAliases', aliasId) : null;
 
       // Always execute ALL reads before ANY writes in Firestore transactions
-      const [userSnap, counterSnap, lookupSnap] = await Promise.all([
+      const [userSnap, counterSnap, lookupSnap, aliasSnap] = await Promise.all([
         tx.get(userRef),
         tx.get(counterRef),
         tx.get(lookupRef),
+        aliasRef ? tx.get(aliasRef) : Promise.resolve(null),
       ]);
 
       if (userSnap.exists()) {
@@ -230,6 +324,8 @@ export async function registerUserProfile(params: {
           throw new Error(
             existing.authMethod === 'google'
               ? `Já existe uma conta cadastrada com esse nome e data (${existing.matricula}) vinculada ao Google. Use "Entrar com Google".`
+              : existing.authMethod === 'password'
+              ? `Já existe uma conta cadastrada com esse nome e data (${existing.matricula}). Use a aba "Entrar" com seu nome/e-mail e senha.`
               : `Já existe uma conta cadastrada com esse nome e data (${existing.matricula}). Mude para a aba "Entrar" para verificar seu acesso.`
           );
         }
@@ -307,6 +403,18 @@ export async function registerUserProfile(params: {
         });
       }
 
+      if (aliasRef && aliasId && authMethod !== 'direct' && (!aliasSnap || !aliasSnap.exists())) {
+        tx.set(aliasRef, {
+          aliasId,
+          uid: params.uid,
+          email: cleanEmail,
+          displayName: cleanName,
+          matricula,
+          authMethod,
+          createdAt: serverTimestamp(),
+        });
+      }
+
       return {
         ...userData,
         createdAt: null,
@@ -332,6 +440,8 @@ export async function updateOwnProfile(params: {
   previousDisplayName?: string;
   previousBirthDate?: string;
   matricula?: string;
+  email?: string;
+  authMethod?: 'direct' | 'password' | 'google';
   isAnonymous?: boolean;
 }): Promise<void> {
   const cleanName = params.displayName.trim().slice(0, 80);
@@ -355,8 +465,10 @@ export async function updateOwnProfile(params: {
     });
     await batch.commit();
 
-    // Keep accountLookup hash synchronized when user edits name or birth date
+    // Keep accountLookup & loginAlias hashes synchronized when user edits name or birth date
     if (params.matricula) {
+      const authMethod: 'direct' | 'password' | 'google' =
+        params.authMethod || (params.isAnonymous ? 'direct' : 'password');
       try {
         const newLookupId = await computeAccountLookupId(cleanName, cleanBirthDate);
         const oldLookupId =
@@ -368,7 +480,6 @@ export async function updateOwnProfile(params: {
             : null;
         const newRef = doc(db, 'accountLookups', newLookupId);
         const newSnap = await getDoc(newRef);
-        const authMethod: 'direct' | 'google' = params.isAnonymous ? 'direct' : 'google';
 
         if (!newSnap.exists()) {
           await setDoc(newRef, {
@@ -387,6 +498,35 @@ export async function updateOwnProfile(params: {
         }
       } catch {
         // Non-blocking lookup sync
+      }
+
+      if (authMethod !== 'direct' && params.email && params.email.includes('@')) {
+        try {
+          const newAliasId = await computeLoginAliasId(cleanName);
+          const oldAliasId = params.previousDisplayName
+            ? await computeLoginAliasId(params.previousDisplayName)
+            : null;
+          const newAliasRef = doc(db, 'loginAliases', newAliasId);
+          const newAliasSnap = await getDoc(newAliasRef);
+          if (!newAliasSnap.exists()) {
+            await setDoc(newAliasRef, {
+              aliasId: newAliasId,
+              uid: params.uid,
+              email: params.email,
+              displayName: cleanName,
+              matricula: params.matricula,
+              authMethod,
+              createdAt: serverTimestamp(),
+            });
+            if (oldAliasId && oldAliasId !== newAliasId) {
+              await deleteDoc(doc(db, 'loginAliases', oldAliasId)).catch(() => {});
+            }
+          } else if ((newAliasSnap.data() as LoginAlias).uid === params.uid) {
+            await updateDoc(newAliasRef, { displayName: cleanName });
+          }
+        } catch {
+          // Non-blocking alias sync
+        }
       }
     }
   } catch (err) {

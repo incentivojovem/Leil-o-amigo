@@ -46,7 +46,17 @@ export interface AccountLookup {
   uid: string;
   matricula: string;
   displayName: string;
-  authMethod: 'direct' | 'google';
+  authMethod: 'direct' | 'password' | 'google';
+  createdAt: Timestamp | null;
+}
+
+export interface LoginAlias {
+  aliasId: string;
+  uid: string;
+  email: string;
+  displayName: string;
+  matricula: string;
+  authMethod: 'password' | 'google';
   createdAt: Timestamp | null;
 }
 
