@@ -49,6 +49,20 @@
       },
       "required": ["uid", "displayName", "matricula", "registrationSeq", "createdAt"]
     },
+    "AccountLookup": {
+      "title": "AccountLookup",
+      "description": "Índice por hash SHA-256 (nome normalizado + data) para verificar conta existente no login sem listar usuários nem expor PII.",
+      "type": "object",
+      "properties": {
+        "lookupId": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matricula": { "type": "string", "minLength": 8, "maxLength": 32, "pattern": "^LA-[0-9]{4}-[0-9]{4,6}-[0-9]$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authMethod": { "type": "string", "enum": ["direct", "google"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lookupId", "uid", "matricula", "displayName", "authMethod", "createdAt"]
+    },
     "UserAccount": {
       "title": "UserAccount",
       "description": "Conta privada do usuário. status inicia como 'ativo' e pode ser alterado para 'adm' no banco para acesso administrativo.",
@@ -212,6 +226,10 @@
     "/publicProfiles/{userId}": {
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Dados públicos de identificação para lances (sem PII)."
+    },
+    "/accountLookups/{lookupId}": {
+      "schema": { "$ref": "#/entities/AccountLookup" },
+      "description": "Índice hash de login (nome + data) sem listagem pública."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccount" },

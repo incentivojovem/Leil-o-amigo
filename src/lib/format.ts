@@ -33,6 +33,26 @@ export function resolveAssetUrl(url: string): string {
   return url;
 }
 
+export function normalizePersonName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+export async function computeAccountLookupId(
+  displayName: string,
+  birthDate: string
+): Promise<string> {
+  const normalized = `${normalizePersonName(displayName)}|${birthDate.trim()}`;
+  const data = new TextEncoder().encode(`lanceamigo-v1:${normalized}`);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function formatCoins(value: number): string {
   const safe = Number.isFinite(value) ? Math.round(value) : 0;
   return new Intl.NumberFormat('pt-BR').format(safe);

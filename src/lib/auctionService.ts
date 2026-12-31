@@ -17,6 +17,7 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   INITIAL_USER_BONUS,
   isUserBlocked,
+  type AccountLookup,
   type AuctionItem,
   type TreasuryWallet,
   type UserAccount,
@@ -25,6 +26,7 @@ import {
 } from '../types/auction';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import {
+  computeAccountLookupId,
   createSafeId,
   generateMatricula,
   isValidImageUrlInput,
@@ -88,6 +90,89 @@ function assertPositiveSafeInt(value: number, label: string): number {
   return num;
 }
 
+export async function findAccountLookup(
+  displayName: string,
+  birthDate: string
+): Promise<AccountLookup | null> {
+  const cleanName = displayName.trim();
+  const cleanBirthDate = birthDate.trim();
+  if (cleanName.length < 2 || !/^\d{4}-\d{2}-\d{2}$/.test(cleanBirthDate)) {
+    throw new Error('Informe seu nome completo e data de nascimento válidos.');
+  }
+  const lookupId = await computeAccountLookupId(cleanName, cleanBirthDate);
+  try {
+    const snap = await getDoc(doc(db, 'accountLookups', lookupId));
+    return snap.exists() ? (snap.data() as AccountLookup) : null;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `accountLookups/${lookupId}`);
+  }
+}
+
+export async function ensureOwnAccountLookup(
+  user: UserAccount,
+  isAnonymous: boolean
+): Promise<void> {
+  const lookupId = await computeAccountLookupId(user.displayName, user.birthDate);
+  const authMethod: 'direct' | 'google' = isAnonymous ? 'direct' : 'google';
+  const lookupRef = doc(db, 'accountLookups', lookupId);
+
+  try {
+    const snap = await getDoc(lookupRef);
+    if (!snap.exists()) {
+      await setDoc(lookupRef, {
+        lookupId,
+        uid: user.uid,
+        matricula: user.matricula,
+        displayName: user.displayName,
+        authMethod,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      const data = snap.data() as AccountLookup;
+      if (
+        data.uid === user.uid &&
+        (data.displayName !== user.displayName ||
+          (authMethod === 'google' && data.authMethod !== 'google'))
+      ) {
+        await updateDoc(lookupRef, {
+          displayName: user.displayName,
+          authMethod: authMethod === 'google' ? 'google' : data.authMethod,
+        });
+      }
+    }
+  } catch {
+    // Non-blocking backfill for pre-existing accounts
+  }
+}
+
+export async function upgradeLookupToGoogle(user: UserAccount): Promise<void> {
+  const lookupId = await computeAccountLookupId(user.displayName, user.birthDate);
+  const lookupRef = doc(db, 'accountLookups', lookupId);
+  try {
+    const snap = await getDoc(lookupRef);
+    if (snap.exists()) {
+      const data = snap.data() as AccountLookup;
+      if (data.uid === user.uid) {
+        await updateDoc(lookupRef, {
+          displayName: user.displayName,
+          authMethod: 'google',
+        });
+      }
+    } else {
+      await setDoc(lookupRef, {
+        lookupId,
+        uid: user.uid,
+        matricula: user.matricula,
+        displayName: user.displayName,
+        authMethod: 'google',
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `accountLookups/${lookupId}`);
+  }
+}
+
 export async function registerUserProfile(params: {
   uid: string;
   email: string;
@@ -118,21 +203,36 @@ export async function registerUserProfile(params: {
     params.emailVerified &&
     cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL;
   const role: UserRole = isBootstrapped ? 'admin' : 'user';
+  const authMethod: 'direct' | 'google' = params.isAnonymous ? 'direct' : 'google';
   const bonusTxId = `bonus_${params.uid}`;
+  const lookupId = await computeAccountLookupId(cleanName, cleanBirthDate);
 
   try {
     return await runTransaction(db, async (tx) => {
       const userRef = doc(db, 'users', params.uid);
       const counterRef = doc(db, 'counters', 'matricula');
+      const lookupRef = doc(db, 'accountLookups', lookupId);
 
       // Always execute ALL reads before ANY writes in Firestore transactions
-      const [userSnap, counterSnap] = await Promise.all([
+      const [userSnap, counterSnap, lookupSnap] = await Promise.all([
         tx.get(userRef),
         tx.get(counterRef),
+        tx.get(lookupRef),
       ]);
 
       if (userSnap.exists()) {
         return userSnap.data() as UserAccount;
+      }
+
+      if (lookupSnap.exists()) {
+        const existing = lookupSnap.data() as AccountLookup;
+        if (existing.uid !== params.uid) {
+          throw new Error(
+            existing.authMethod === 'google'
+              ? `Já existe uma conta cadastrada com esse nome e data (${existing.matricula}) vinculada ao Google. Use "Entrar com Google".`
+              : `Já existe uma conta cadastrada com esse nome e data (${existing.matricula}). Mude para a aba "Entrar" para verificar seu acesso.`
+          );
+        }
       }
 
       let assignedSeq = 1001;
@@ -196,6 +296,17 @@ export async function registerUserProfile(params: {
         createdAt: serverTimestamp(),
       });
 
+      if (!lookupSnap.exists()) {
+        tx.set(lookupRef, {
+          lookupId,
+          uid: params.uid,
+          matricula,
+          displayName: cleanName,
+          authMethod,
+          createdAt: serverTimestamp(),
+        });
+      }
+
       return {
         ...userData,
         createdAt: null,
@@ -203,6 +314,13 @@ export async function registerUserProfile(params: {
       };
     });
   } catch (err) {
+    if (
+      err instanceof Error &&
+      !err.message.includes('permission-denied') &&
+      !err.message.includes('Missing or insufficient')
+    ) {
+      throw err;
+    }
     handleFirestoreError(err, OperationType.WRITE, `users/${params.uid}`);
   }
 }
@@ -211,6 +329,10 @@ export async function updateOwnProfile(params: {
   uid: string;
   displayName: string;
   birthDate: string;
+  previousDisplayName?: string;
+  previousBirthDate?: string;
+  matricula?: string;
+  isAnonymous?: boolean;
 }): Promise<void> {
   const cleanName = params.displayName.trim().slice(0, 80);
   const cleanBirthDate = params.birthDate.trim();
@@ -232,6 +354,41 @@ export async function updateOwnProfile(params: {
       displayName: cleanName,
     });
     await batch.commit();
+
+    // Keep accountLookup hash synchronized when user edits name or birth date
+    if (params.matricula) {
+      try {
+        const newLookupId = await computeAccountLookupId(cleanName, cleanBirthDate);
+        const oldLookupId =
+          params.previousDisplayName && params.previousBirthDate
+            ? await computeAccountLookupId(
+                params.previousDisplayName,
+                params.previousBirthDate
+              )
+            : null;
+        const newRef = doc(db, 'accountLookups', newLookupId);
+        const newSnap = await getDoc(newRef);
+        const authMethod: 'direct' | 'google' = params.isAnonymous ? 'direct' : 'google';
+
+        if (!newSnap.exists()) {
+          await setDoc(newRef, {
+            lookupId: newLookupId,
+            uid: params.uid,
+            matricula: params.matricula,
+            displayName: cleanName,
+            authMethod,
+            createdAt: serverTimestamp(),
+          });
+          if (oldLookupId && oldLookupId !== newLookupId) {
+            await deleteDoc(doc(db, 'accountLookups', oldLookupId)).catch(() => {});
+          }
+        } else if ((newSnap.data() as AccountLookup).uid === params.uid) {
+          await updateDoc(newRef, { displayName: cleanName });
+        }
+      } catch {
+        // Non-blocking lookup sync
+      }
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `users/${params.uid}`);
   }

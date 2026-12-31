@@ -4,7 +4,7 @@ Aplicação web responsiva (mobile e desktop) para realizar leilões privados en
 
 ## Principais Recursos
 
-- **Cadastro direto com nome e data (sem Google)**: Na tela inicial, a opção principal permite cadastrar apenas **nome completo** e **data de nascimento**, gerando matrícula automática sequencial (`LA-AAAA-XXXX-D`), status inicial **`ativo`** e **1.000 moedas virtuais**. O login com **Google** fica logo abaixo como segunda opção.
+- **Persistência de login e abas Entrar / Criar conta**: Mantém o acesso conectado entre recarregamentos (`browserLocalPersistence` com opção **"Manter conectado neste dispositivo"**). Na aba **Entrar**, é possível verificar contas já criadas com **nome e data** (identificando se usam Google e orientando a entrar com Google quando aplicável) e evitar cadastros duplicados. Contas criadas sem Google também podem vincular uma conta Google pela aba **Carteira** para acessar o mesmo perfil, saldo e matrícula em qualquer aparelho.
 - **Acesso ADM direto pelo banco**: Toda conta criada inicia com `status: "ativo"`. O criador pode alterar o campo `status` de qualquer usuário para `"adm"` diretamente no Firestore Console para conceder acesso completo ao painel administrativo.
 - **Carteira ADM (tesouraria do leilão)**: Todos os pagamentos efetuados pelos vencedores dos itens são debitados do comprador e **creditados automaticamente na Carteira ADM** (`/treasury/main`). O administrador acompanha o saldo, total recebido, total repassado e pode enviar moedas aos participantes diretamente da Carteira ADM (ou emitir bônus do sistema).
 - **Transações assíncronas blindadas**:

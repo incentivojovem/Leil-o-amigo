@@ -41,6 +41,15 @@ export interface PublicProfile {
   createdAt: Timestamp | null;
 }
 
+export interface AccountLookup {
+  lookupId: string;
+  uid: string;
+  matricula: string;
+  displayName: string;
+  authMethod: 'direct' | 'google';
+  createdAt: Timestamp | null;
+}
+
 export interface AuctionItem {
   id: string;
   title: string;

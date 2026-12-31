@@ -22,7 +22,9 @@ import { ItemDetailModal } from './components/ItemDetailModal';
 import { ItemImage } from './components/ItemImage';
 import { PaymentConfirmModal } from './components/PaymentConfirmModal';
 import { WalletView } from './components/WalletView';
+import { ensureOwnAccountLookup } from './lib/auctionService';
 import {
+  applyAuthPersistence,
   auth,
   db,
   googleProvider,
@@ -148,6 +150,14 @@ function AuctionApp() {
     (emailVerified && email === BOOTSTRAPPED_ADMIN_EMAIL) ||
     isUserAdmin(userAccount);
 
+  // Backfill accountLookups hash silently for existing accounts so returning users are recognized
+  const userAccountUid = userAccount?.uid ?? null;
+  const isAnonymousUser = firebaseUser?.isAnonymous ?? true;
+  useEffect(() => {
+    if (!authReady || !uid || !userAccount) return;
+    void ensureOwnAccountLookup(userAccount, isAnonymousUser);
+  }, [authReady, uid, userAccountUid, isAnonymousUser]);
+
   // 3. Auction items listener
   useEffect(() => {
     if (!authReady || !uid || !userAccount) return;
@@ -254,9 +264,10 @@ function AuctionApp() {
     };
   }, [authReady, uid, userAccount?.uid, effectiveIsAdmin]);
 
-  const handleGoogleSignIn = async () => {
+  const handleGoogleSignIn = async (keepSignedIn = true) => {
     setAuthError('');
     try {
+      await applyAuthPersistence(keepSignedIn);
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       if (err instanceof Error && err.message.includes('popup-closed')) {
@@ -622,6 +633,8 @@ function AuctionApp() {
         {view === 'wallet' && (
           <WalletView
             user={userAccount}
+            isAnonymous={firebaseUser.isAnonymous}
+            authEmail={firebaseUser.email || ''}
             items={items}
             transactions={myTransactions}
             onOpenPayment={(item) => setPaymentItem(item)}

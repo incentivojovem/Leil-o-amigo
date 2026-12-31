@@ -1,5 +1,11 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  setPersistence,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -8,6 +14,22 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Default to persistent login across browser reloads/restarts
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Ignore persistence errors in restricted iframe/private contexts
+});
+
+export async function applyAuthPersistence(keepSignedIn: boolean): Promise<void> {
+  try {
+    await setPersistence(
+      auth,
+      keepSignedIn ? browserLocalPersistence : browserSessionPersistence
+    );
+  } catch {
+    // Fallback gracefully in restricted environments
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

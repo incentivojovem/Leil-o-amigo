@@ -1,6 +1,12 @@
 import { useState, type FormEvent } from 'react';
+import { linkWithPopup } from 'firebase/auth';
 import { LogOut, ShieldCheck } from 'lucide-react';
-import { extractFriendlyError, updateOwnProfile } from '../lib/auctionService';
+import {
+  extractFriendlyError,
+  updateOwnProfile,
+  upgradeLookupToGoogle,
+} from '../lib/auctionService';
+import { auth, googleProvider } from '../lib/firebase';
 import { formatBirthDate, formatCoins, formatTimestamp } from '../lib/format';
 import {
   getUserStatusLabel,
@@ -14,6 +20,8 @@ import { ItemImage } from './ItemImage';
 
 interface WalletViewProps {
   user: UserAccount;
+  isAnonymous: boolean;
+  authEmail: string;
   items: AuctionItem[];
   transactions: TransactionLedger[];
   onOpenPayment: (item: AuctionItem) => void;
@@ -23,6 +31,8 @@ interface WalletViewProps {
 
 export function WalletView({
   user,
+  isAnonymous,
+  authEmail,
   items,
   transactions,
   onOpenPayment,
@@ -33,7 +43,12 @@ export function WalletView({
   const [name, setName] = useState(user.displayName);
   const [birthDate, setBirthDate] = useState(user.birthDate);
   const [saving, setSaving] = useState(false);
+  const [linkingGoogle, setLinkingGoogle] = useState(false);
+  const [linkedEmail, setLinkedEmail] = useState('');
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [linkError, setLinkError] = useState('');
   const [error, setError] = useState('');
+  const effectiveIsAnonymous = isAnonymous && !linkedEmail;
 
   const pendingPayments = items.filter(
     (it) => it.status === 'payment_open' && it.currentWinnerUid === user.uid
@@ -51,6 +66,10 @@ export function WalletView({
         uid: user.uid,
         displayName: name,
         birthDate,
+        previousDisplayName: user.displayName,
+        previousBirthDate: user.birthDate,
+        matricula: user.matricula,
+        isAnonymous,
       });
       setEditing(false);
       onProfileSaved('Perfil atualizado com sucesso.');
@@ -58,6 +77,40 @@ export function WalletView({
       setError(extractFriendlyError(err, 'Não foi possível salvar os dados.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleLinkGoogle = async () => {
+    if (!auth.currentUser || linkingGoogle) return;
+    setLinkError('');
+    setLinkingGoogle(true);
+    try {
+      const cred = await linkWithPopup(auth.currentUser, googleProvider);
+      await upgradeLookupToGoogle(user);
+      setLinkedEmail(cred.user.email || 'Google vinculado');
+      setConfirmSignOut(false);
+      onProfileSaved(
+        'Conta Google vinculada! Agora você pode entrar com Google em qualquer aparelho mantendo sua matrícula e saldo.'
+      );
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user') {
+        return;
+      }
+      if (code === 'auth/credential-already-in-use') {
+        setLinkError(
+          'Esta conta Google já está sendo usada por outro perfil. Escolha outra conta Google.'
+        );
+      } else {
+        setLinkError(
+          extractFriendlyError(err, 'Não foi possível vincular a conta Google.')
+        );
+      }
+    } finally {
+      setLinkingGoogle(false);
     }
   };
 
@@ -144,29 +197,78 @@ export function WalletView({
                   <div className="flex justify-between gap-3">
                     <dt className="text-[#64748B]">Acesso</dt>
                     <dd className="text-[#0F172A] truncate max-w-[200px]">
-                      {user.email || 'Nome e data (sem Google)'}
+                      {user.email || authEmail || linkedEmail || 'Nome e data (sem Google)'}
                     </dd>
                   </div>
                 </dl>
-                {!user.email && (
-                  <p className="text-xs text-[#475569] bg-[#F4F6FB] border border-[#E2E8F0] rounded-xl px-3 py-2 leading-relaxed">
-                    Cadastro salvo neste navegador. Anote sua matrícula{' '}
-                    <span className="font-mono font-medium text-[#0F172A]">
-                      {user.matricula}
-                    </span>
-                    .
+
+                {effectiveIsAnonymous ? (
+                  <div className="space-y-2.5 bg-[#F4F6FB] border border-[#E2E8F0] rounded-xl p-3.5">
+                    <p className="text-xs text-[#475569] leading-relaxed">
+                      Seu login está salvo neste navegador. Vincule uma conta Google para manter sua matrícula{' '}
+                      <span className="font-mono font-semibold text-[#0F172A]">
+                        {user.matricula}
+                      </span>{' '}
+                      e saldo em qualquer aparelho.
+                    </p>
+                    {linkError && (
+                      <p className="text-xs text-[#BE123C]">{linkError}</p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={linkingGoogle}
+                      onClick={() => void handleLinkGoogle()}
+                      className="w-full min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] bg-white hover:bg-[#EFF6FF] border border-[#BFDBFE] rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+                    >
+                      {linkingGoogle ? 'Vinculando...' : 'Vincular conta Google'}
+                    </button>
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#047857] bg-[#ECFDF5] border border-[#A7F3D0] rounded-xl px-3 py-2">
+                    Acesso persistente e sincronizado com Google.
                   </p>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                className="w-full min-h-[42px] px-4 py-2 text-sm font-medium text-[#475569] hover:text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <LogOut className="w-4 h-4" />
-                Sair da conta
-              </button>
+              {confirmSignOut && effectiveIsAnonymous ? (
+                <div className="space-y-2.5 bg-[#FFFBEB] border border-[#FDE68A] rounded-xl p-3.5">
+                  <p className="text-xs text-[#92400E] leading-relaxed">
+                    Esta conta ainda não está vinculada ao Google. Se sair agora, este navegador será desconectado da matrícula{' '}
+                    <span className="font-mono font-semibold">{user.matricula}</span>.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSignOut(false)}
+                      className="flex-1 min-h-[36px] text-xs font-medium text-[#475569] bg-white border border-[#CBD5E1] rounded-lg cursor-pointer"
+                    >
+                      Continuar logado
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onSignOut()}
+                      className="flex-1 min-h-[36px] text-xs font-semibold text-white bg-[#E11D48] hover:bg-[#BE123C] rounded-lg cursor-pointer"
+                    >
+                      Sair mesmo assim
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (effectiveIsAnonymous) {
+                      setConfirmSignOut(true);
+                    } else {
+                      void onSignOut();
+                    }
+                  }}
+                  className="w-full min-h-[42px] px-4 py-2 text-sm font-medium text-[#475569] hover:text-[#0F172A] border border-[#CBD5E1] hover:bg-[#F8FAFC] rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Sair da conta
+                </button>
+              )}
             </div>
           ) : (
             <form onSubmit={handleSaveProfile} className="space-y-3.5">
