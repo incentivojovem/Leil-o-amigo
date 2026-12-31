@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ImageIcon } from 'lucide-react';
 import { loadItemImage } from '../lib/auctionService';
+import { resolveAssetUrl } from '../lib/format';
 
 interface ItemImageProps {
   itemId: string;
@@ -18,7 +19,7 @@ export function ItemImage({
   className = '',
 }: ItemImageProps) {
   const [resolvedSrc, setResolvedSrc] = useState<string>(
-    hasUploadedImage ? '' : imageUrl
+    hasUploadedImage ? '' : resolveAssetUrl(imageUrl)
   );
   const [failed, setFailed] = useState(false);
 
@@ -27,7 +28,7 @@ export function ItemImage({
     setFailed(false);
 
     if (!hasUploadedImage) {
-      setResolvedSrc(imageUrl);
+      setResolvedSrc(resolveAssetUrl(imageUrl));
       return;
     }
 

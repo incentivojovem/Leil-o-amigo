@@ -5,7 +5,7 @@ import {
   extractFriendlyError,
   updateAuctionItem,
 } from '../lib/auctionService';
-import { compressImageToDataUrl, SAMPLE_GALLERY } from '../lib/format';
+import { compressImageToDataUrl, resolveAssetUrl, SAMPLE_GALLERY } from '../lib/format';
 import { AUCTION_CATEGORIES, type AuctionItem } from '../types/auction';
 
 interface AdminItemModalProps {
@@ -120,7 +120,7 @@ export function AdminItemModal({
     }
   };
 
-  const previewSrc = uploadedDataUrl || imageUrl;
+  const previewSrc = uploadedDataUrl || resolveAssetUrl(imageUrl);
   const priceLocked = Boolean(existingItem && existingItem.bidCount > 0);
 
   return (
@@ -283,7 +283,7 @@ export function AdminItemModal({
                     title={sample.label}
                   >
                     <img
-                      src={sample.url}
+                      src={resolveAssetUrl(sample.url)}
                       alt={sample.label}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"

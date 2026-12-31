@@ -25,6 +25,14 @@ export const SAMPLE_GALLERY: SampleImageOption[] = [
   },
 ];
 
+export function resolveAssetUrl(url: string): string {
+  if (url.startsWith('/src/assets/')) {
+    const base = import.meta.env.BASE_URL || '/';
+    return `${base.replace(/\/$/, '')}${url}`;
+  }
+  return url;
+}
+
 export function formatCoins(value: number): string {
   const safe = Number.isFinite(value) ? Math.round(value) : 0;
   return new Intl.NumberFormat('pt-BR').format(safe);
